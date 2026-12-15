@@ -1,0 +1,142 @@
+"""Drive the real MainWindow through one isolated end-to-end subtitle session."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtGui import QGuiApplication
+
+import livesub.config as config
+
+PROBE_CONFIG = ROOT / "data" / "probe_ui_config.json"
+PROBE_CONFIG.unlink(missing_ok=True)
+config.CONFIG_PATH = PROBE_CONFIG
+
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QApplication
+
+from livesub.theme import QSS
+from livesub.ui import MainWindow
+from livesub.widgets import make_app_icon
+from tools.probe_iso_e2e import play_wav_to_device
+
+
+def wait_until(predicate, timeout: float, label: str) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 80)
+        if predicate():
+            return
+        time.sleep(0.03)
+    raise TimeoutError(f"timeout waiting for {label}")
+
+
+def main() -> int:
+    started = time.monotonic()
+
+    def log(*parts) -> None:
+        print(f"[{time.monotonic() - started:5.1f}s]", *parts, flush=True)
+
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    app = QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
+    app.setWindowIcon(make_app_icon())
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(13)
+    app.setFont(font)
+
+    window = MainWindow(auto_init=True)
+    window.show()
+    try:
+        return _run_session(window, log, started)
+    finally:
+        if window.engine.state in ("starting", "listening"):
+            window.engine.stop_listening()
+            wait_until(lambda: window._state == "idle", 15, "idle before close")
+        try:
+            window.close()
+        except Exception:
+            pass
+        QApplication.processEvents()
+
+
+def _run_session(window: MainWindow, log, started: float) -> int:
+    wait_until(lambda: window._model_phase == "ready", 90, "model ready")
+    log("model ready:", window._loaded_device, "| status:", window.status_text.toolTip())
+
+    # Pick the isolated endpoint so any audio on the default speaker is ignored.
+    target_index = next(
+        (
+            i
+            for i in range(window.device_combo.count())
+            if "H25T7" in window.device_combo.itemText(i)
+        ),
+        -1,
+    )
+    if target_index < 0:
+        raise RuntimeError("H25T7-3 loopback endpoint not found")
+    window.device_combo.setCurrentIndex(target_index)
+    QApplication.processEvents()
+    device = window._selected_device()
+    assert device is not None and "H25T7" in device.name
+    window.language_combo.setCurrentIndex(window.language_combo.findData("zh"))
+    QApplication.processEvents()
+    log("endpoint:", device.name)
+
+    # Overlay positioning mode should toggle input transparency cleanly.
+    window.position_button.click()
+    QApplication.processEvents()
+    assert window.overlay.positioning, "overlay did not enter positioning mode"
+    window.overlay.set_positioning(False)
+    QApplication.processEvents()
+    assert not window.overlay.positioning
+
+    window.audio_panel.start_button.click()
+    wait_until(lambda: window._state == "listening", 8, "listening state")
+    log("listening started, button:", window.audio_panel.start_button.text())
+
+    wav = ROOT / "test_audio" / "long_dialogue.wav"
+    thread = threading.Thread(
+        target=play_wav_to_device, args=(wav, device.name), daemon=True
+    )
+    thread.start()
+    wait_until(lambda: len(window.history.entries) >= 6, 50, "six final captions")
+    log("captions:", len(window.history.entries))
+    for entry in window.history.entries:
+        log("  >", entry[2])
+
+    last_text = window.history.entries[-1][2]
+    assert window.overlay.isVisible(), "overlay should be visible while recording"
+    assert window.overlay._label.text() == last_text, "overlay should show the latest final"
+    assert "停止" in window.audio_panel.start_button.text()
+    window.grab().save(str(ROOT / "docs" / "screenshot_live.png"))
+
+    window.audio_panel.start_button.click()
+    wait_until(lambda: window._state == "idle", 15, "idle after stop")
+    log("stopped; status:", window.status_text.toolTip())
+    assert not window.overlay.isVisible(), "overlay should hide after the session ends"
+    assert len(window.history.entries) == 6
+
+    srt_path = ROOT / "docs" / "sample_output.srt"
+    window.history.export_to(srt_path)
+    assert srt_path.exists() and srt_path.stat().st_size > 100
+    log("SRT exported:", srt_path.stat().st_size, "bytes")
+
+    thread.join(timeout=2)
+    log("OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

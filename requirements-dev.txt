@@ -1,0 +1,5 @@
+-r requirements.txt
+# Only used by developer tools and end-to-end test scripts.
+edge-tts==7.4.2
+Pillow>=11
+pyinstaller==6.22.3

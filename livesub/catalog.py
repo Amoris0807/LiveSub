@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    key: str
+    title: str
+    repo: str
+    size_mb: int
+    blurb: str
+    files: tuple[str, ...]
+    bin_bytes: int
+
+
+MODEL_SPECS: dict[str, ModelSpec] = {
+    "base": ModelSpec(
+        key="base",
+        title="极速 · base",
+        repo="Systran/faster-whisper-base",
+        size_mb=140,
+        blurb="占用最小，适合快速对白和低配电脑。",
+        files=("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+        bin_bytes=145_217_532,
+    ),
+    "small": ModelSpec(
+        key="small",
+        title="均衡 · small",
+        repo="Systran/faster-whisper-small",
+        size_mb=465,
+        blurb="速度与准确度的平衡，适合大多数视频。",
+        files=("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+        bin_bytes=483_546_902,
+    ),
+    "medium": ModelSpec(
+        key="medium",
+        title="精准 · medium",
+        repo="Systran/faster-whisper-medium",
+        size_mb=1460,
+        blurb="更稳的长句和口音，对显卡有一定要求。",
+        files=("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+        bin_bytes=1_527_906_378,
+    ),
+    "large-v3-turbo": ModelSpec(
+        key="large-v3-turbo",
+        title="旗舰 · large-v3-turbo",
+        repo="mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        size_mb=1550,
+        blurb="多语言最强档，适合 RTX 显卡。",
+        files=(
+            "config.json",
+            "model.bin",
+            "preprocessor_config.json",
+            "tokenizer.json",
+            "vocabulary.json",
+        ),
+        bin_bytes=1_617_884_929,
+    ),
+}
+
+MODEL_ORDER = ("base", "small", "medium", "large-v3-turbo")
+
+LANGUAGES: tuple[tuple[str, str], ...] = (
+    ("auto", "自动识别"),
+    ("zh", "中文（普通话）"),
+    ("en", "English"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("yue", "粤语"),
+)
+
+LANGUAGE_LABELS = dict(LANGUAGES)
+
+ZH_PROMPT = "以下是视频中的人物对话，请使用简体中文转写，并加上标点符号。"
+
+
+def language_prompt(language: str) -> str | None:
+    return ZH_PROMPT if language == "zh" else None

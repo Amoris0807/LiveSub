@@ -1,0 +1,11 @@
+# Python 3.10+ on Windows 10/11
+# Runtime dependencies for LiveSub 1.0.0 (versions tested together).
+PySide6-Essentials==6.12.1
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+av==17.1.0
+numpy==2.2.6
+PyAudioWPatch==0.2.12.9
+opencc-python-reimplemented==0.1.7
+onnxruntime==1.23.2
+requests==2.34.2

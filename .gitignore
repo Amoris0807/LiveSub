@@ -1,0 +1,13 @@
+.venv/
+models/
+logs/
+data/
+test_audio/
+__pycache__/
+*.pyc
+*.log
+build/
+dist/
+*.spec
+*.lnk
+docs/screenshot_exe_test.png

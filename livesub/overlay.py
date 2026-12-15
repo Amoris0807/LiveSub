@@ -1,0 +1,425 @@
+from __future__ import annotations
+
+import ctypes
+import sys
+from typing import Optional
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QScreen
+from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
+
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_WINDOWS:
+    from ctypes import wintypes
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.GetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    _user32.SetWindowLongW.restype = ctypes.c_long
+    _user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    _user32.SetWindowPos.restype = wintypes.BOOL
+
+    GWL_EXSTYLE = -20
+    WS_EX_TRANSPARENT = 0x00000020
+    WS_EX_LAYERED = 0x00080000
+    WS_EX_TOOLWINDOW = 0x00000080
+    WS_EX_NOACTIVATE = 0x08000000
+    SWP_NOSIZE = 0x0001
+    SWP_NOMOVE = 0x0002
+    SWP_NOZORDER = 0x0004
+    SWP_NOACTIVATE = 0x0010
+    SWP_FRAMECHANGED = 0x0020
+    SWP_SHOWWINDOW = 0x0040
+
+_CARD_QSS = """
+QFrame#subtitleCard {{
+    background-color: rgba(7, 11, 19, {alpha});
+    border: {border_w}px solid {border_color};
+    border-radius: 16px;
+}}
+"""
+
+
+class SubtitleOverlay(QWidget):
+    """Borderless, always-on-top, click-through subtitle bar.
+
+    Position is stored as screen-normalized (center-x, bottom-y).  In
+    positioning mode the bar accepts mouse input and can be dragged across
+    monitors; otherwise clicks pass straight through to the video beneath.
+    """
+
+    anchor_changed = Signal(float, float, str)
+    positioning_changed = Signal(bool)
+
+    AUTO_HIDE_MS = 7000
+    PAD_X = 24
+    PAD_Y = 11
+
+    def __init__(
+        self,
+        font_size: int = 38,
+        opacity: int = 74,
+        width_percent: int = 78,
+        anchor_x: float = 0.5,
+        anchor_y: float = 0.9,
+        screen_name: str = "",
+    ) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setWindowTitle("LiveSub 字幕")
+
+        self._font_size = int(font_size)
+        self._opacity = int(opacity)
+        self._width_percent = int(width_percent)
+        self._anchor_x = float(anchor_x)
+        self._anchor_y = float(anchor_y)
+        self._screen: Optional[QScreen] = None
+        self._pick_screen(screen_name)
+
+        self._font = QFont("Microsoft YaHei UI")
+        self._font.setPixelSize(self._font_size)
+        self._font.setWeight(QFont.Weight.DemiBold)
+
+        self._card = QFrame(self)
+        self._card.setObjectName("subtitleCard")
+        self._card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QVBoxLayout(self._card)
+        layout.setContentsMargins(
+            self.PAD_X + 1, self.PAD_Y + 1, self.PAD_X + 1, self.PAD_Y + 1
+        )
+        layout.setSpacing(0)
+
+        self._label = QLabel("", self._card)
+        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._label.setWordWrap(True)
+        self._label.setTextFormat(Qt.TextFormat.PlainText)
+        self._label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._label.setFont(self._font)
+        layout.addWidget(self._label)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._card)
+
+        self._text = ""
+        self._color = "#F8F5EE"
+        self._placeholder = False
+        self._session_active = False
+        self._visible_enabled = True
+        self._positioning = False
+        self._dragging = False
+        self._drag_offset = QPoint()
+
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(self.AUTO_HIDE_MS)
+        self._hide_timer.timeout.connect(self._auto_hide)
+
+        self._top_timer = QTimer(self)
+        self._top_timer.setInterval(1800)
+        self._top_timer.timeout.connect(self._raise_topmost)
+
+        self._update_card_style()
+        self.hide()
+
+    # ------------------------------------------------------------------ screen
+    def _pick_screen(self, name: str = "") -> QScreen:
+        screens = QGuiApplication.screens()
+        primary = QGuiApplication.primaryScreen()
+        chosen: Optional[QScreen] = None
+        if name:
+            for screen in screens:
+                if screen.name() == name:
+                    chosen = screen
+                    break
+        if chosen is None and self._screen is not None and self._screen in screens:
+            chosen = self._screen
+        self._screen = chosen or primary or (screens[0] if screens else None)
+        return self._screen  # type: ignore[return-value]
+
+    def set_screen(self, name: str) -> None:
+        self._pick_screen(name)
+        if self._text:
+            self._reflow()
+
+    def refresh_geometry(self) -> None:
+        if self._screen is None or self._screen not in QGuiApplication.screens():
+            self._pick_screen("")
+        if self._text:
+            self._reflow()
+
+    def _geometry_rect(self) -> QRect:
+        if self._screen is None or self._screen not in QGuiApplication.screens():
+            self._pick_screen("")
+        return self._screen.geometry()
+
+    # ------------------------------------------------------------------ styling
+    def apply_style(self, font_size: int, opacity: int, width_percent: int) -> None:
+        self._font_size = max(20, min(84, int(font_size)))
+        self._opacity = max(25, min(95, int(opacity)))
+        self._width_percent = max(35, min(98, int(width_percent)))
+        self._font.setPixelSize(self._font_size)
+        self._label.setFont(self._font)
+        self._update_card_style()
+        if self._text:
+            self._reflow()
+
+    def _update_card_style(self) -> None:
+        alpha = int(round(255 * self._opacity / 100.0))
+        if self._positioning:
+            border_w = 2
+            border_color = "rgba(233, 180, 76, 235)"
+            alpha = max(alpha, 200)
+        else:
+            border_w = 1
+            border_color = "rgba(255, 255, 255, 28)"
+        self._card.setStyleSheet(
+            _CARD_QSS.format(
+                alpha=alpha, border_w=border_w, border_color=border_color
+            )
+        )
+
+    def _set_text_style(self) -> None:
+        self._label.setStyleSheet(
+            f"color: {self._color}; background: transparent; border: none;"
+        )
+
+    # ------------------------------------------------------------------ layout
+    def _reflow(self) -> None:
+        text = self._text or " "
+        geo = self._geometry_rect()
+        metrics = QFontMetrics(self._font)
+        max_content_w = max(120, int(geo.width() * self._width_percent / 100.0) - 2 * (self.PAD_X + 1))
+        natural_w = metrics.horizontalAdvance(text) + 4
+        content_w = max(56, min(max_content_w, natural_w))
+        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
+        needed = metrics.boundingRect(QRect(0, 0, content_w, 10000), flags, text)
+        line_h = metrics.height()
+        content_h = max(line_h, needed.height() + 2)
+        self._label.setFixedSize(content_w, content_h)
+
+        card_w = content_w + 2 * (self.PAD_X + 1)
+        card_h = content_h + 2 * (self.PAD_Y + 1)
+        self.setFixedSize(card_w + 2, card_h + 2)
+        self._place_anchor()
+
+    def _place_anchor(self) -> None:
+        geo = self._geometry_rect()
+        size = self.size()
+        local_x = int(round(self._anchor_x * geo.width() - size.width() / 2.0))
+        bottom = int(round(self._anchor_y * geo.height()))
+        local_y = bottom - size.height()
+        local_x = max(0, min(max(0, geo.width() - size.width()), local_x))
+        local_y = max(0, min(max(0, geo.height() - size.height()), local_y))
+        self.move(geo.x() + local_x, geo.y() + local_y)
+
+    # ------------------------------------------------------------------ captions
+    def _display_caption(self, text: str, color: str, keep_timer: bool) -> None:
+        if not self._visible_enabled or self._positioning:
+            return
+        text = text.strip()
+        if not text:
+            return
+        self._text = text
+        self._color = color
+        self._label.setText(text)
+        self._set_text_style()
+        self._reflow()
+        self._show_click_through()
+        if keep_timer:
+            self._hide_timer.start()
+
+    def set_partial(self, text: str) -> None:
+        text = text.strip()
+        if text:
+            if not text.endswith(("…", "...")):
+                text += "…"
+            self._display_caption(text, "#D5DCE8", keep_timer=True)
+
+    def set_final(self, text: str) -> None:
+        text = text.strip()
+        if text:
+            self._display_caption(text, "#FBF8F1", keep_timer=True)
+
+    def set_session_active(self, active: bool) -> None:
+        self._session_active = bool(active)
+        if active:
+            self._hide_timer.stop()
+        else:
+            self._hide_timer.stop()
+            if not self._positioning:
+                self._clear_caption()
+
+    def set_overlay_enabled(self, enabled: bool) -> None:
+        self._visible_enabled = bool(enabled)
+        if not enabled:
+            if self._positioning:
+                self.set_positioning(False)
+            self._hide_timer.stop()
+            self._clear_caption()
+
+    def _clear_caption(self) -> None:
+        self._text = ""
+        self._label.clear()
+        self._hide_timer.stop()
+        if not self._positioning:
+            self.hide()
+
+    def _auto_hide(self) -> None:
+        if self._session_active and not self._positioning:
+            self.hide()
+
+    # ------------------------------------------------------------------ visibility
+    def _show_click_through(self) -> None:
+        if not self.isVisible():
+            self.show()
+        self._apply_click_through(True)
+        self._raise_topmost()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._top_timer.start()
+        if not self._positioning:
+            self._apply_click_through(True)
+        QTimer.singleShot(0, self._raise_topmost)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._top_timer.stop()
+        super().hideEvent(event)
+
+    def _apply_click_through(self, enabled: bool) -> None:
+        if not IS_WINDOWS:
+            self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
+            return
+        hwnd = int(self.winId())
+        style = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if enabled:
+            style |= (
+                WS_EX_TRANSPARENT
+                | WS_EX_LAYERED
+                | WS_EX_TOOLWINDOW
+                | WS_EX_NOACTIVATE
+            )
+        else:
+            style &= ~WS_EX_TRANSPARENT
+        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+        _user32.SetWindowPos(
+            hwnd,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+
+    def _raise_topmost(self) -> None:
+        if not self.isVisible():
+            return
+        if IS_WINDOWS:
+            hwnd = int(self.winId())
+            _user32.SetWindowPos(
+                hwnd,
+                wintypes.HWND(-1),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+
+    # ------------------------------------------------------------------ positioning
+    @property
+    def positioning(self) -> bool:
+        return self._positioning
+
+    def set_positioning(self, active: bool) -> None:
+        active = bool(active)
+        if active == self._positioning:
+            return
+        self._positioning = active
+        self._hide_timer.stop()
+        if active:
+            self._text = "拖动到视频字幕的位置，松开即可保存"
+            self._color = "#FFD166"
+            self._label.setText(self._text)
+            self._set_text_style()
+            self._update_card_style()
+            self._reflow()
+            if not self.isVisible():
+                self.show()
+            self._apply_click_through(False)
+            self._raise_topmost()
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self._dragging = False
+            self.unsetCursor()
+            self._update_card_style()
+            self._text = ""
+            self._label.clear()
+            if self._visible_enabled and self._session_active:
+                # Wait for the next caption rather than showing a stale line.
+                self.hide()
+            else:
+                self.hide()
+            self._apply_click_through(True)
+        self.positioning_changed.emit(active)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._positioning and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._positioning and self._dragging:
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._positioning and self._dragging and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            geo = self.frameGeometry()
+            center = geo.center()
+            target = QGuiApplication.screenAt(center) or self._screen or QGuiApplication.primaryScreen()
+            if target is not None:
+                self._screen = target
+            screen_geo = self._geometry_rect()
+            self._anchor_x = max(0.0, min(1.0, (center.x() - screen_geo.x()) / max(1, screen_geo.width())))
+            self._anchor_y = max(
+                0.0, min(1.0, (geo.bottom() + 1 - screen_geo.y()) / max(1, screen_geo.height()))
+            )
+            self._reflow()
+            self.anchor_changed.emit(
+                self._anchor_x, self._anchor_y, target.name() if target is not None else ""
+            )
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.size()
