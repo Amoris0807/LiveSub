@@ -30,7 +30,7 @@
 
 ## 安装
 
-APK：`dist/LiveSub-Android-1.0.0.apk`
+APK（随仓库提供）：[`LiveSub-Android-1.0.0.apk`](LiveSub-Android-1.0.0.apk)（在 `mobile/` 目录下；本地重新构建输出到 `dist/LiveSub-Android-1.0.0.apk`）
 
 - 大小：51,599,197 字节（约 49.2 MiB）
 - SHA-256：`AB87921EFAC23799575FF452CDD6004BA26B7DD6C8A6AAFF844ED233E8DE517B`

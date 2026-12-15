@@ -24,7 +24,7 @@ LiveSub 手机版把离线字幕带到 Android 8.0+：用系统回放捕获（An
 | 2.0× | 40.6% | **0.0%** |
 | 3.0× | 39.6% | **4.0%** |
 
-手机版源码与构建脚本位于 [`mobile/`](mobile/README.md)，APK 产物为 `mobile/dist/LiveSub-Android-1.0.0.apk`（见 Releases / `mobile/使用说明.txt`）。构建环境无 Android 真机或模拟器，手机版通过了构建、签名、清单/资源/模型检查及桌面端倍速识别复现，尚未做真机运行测试。
+手机版源码、构建脚本与可安装 APK 位于 [`mobile/`](mobile/README.md)：APK 文件为 `mobile/LiveSub-Android-1.0.0.apk`（使用说明见 `mobile/使用说明.txt`；本地重新构建输出到 `mobile/dist/LiveSub-Android-1.0.0.apk`）。构建环境无 Android 真机或模拟器，手机版通过了构建、签名、清单/资源/模型检查及桌面端倍速识别复现，尚未做真机运行测试。
 
 ## 获取与运行
 
