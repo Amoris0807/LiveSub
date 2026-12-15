@@ -1,0 +1,19 @@
+# Build outputs and local signing material
+build/
+dist/
+keystore/
+*.log
+*.class
+
+# Downloaded binary dependencies / offline model (run tools/fetch_deps.py)
+libs/*.aar
+libs/*-aar/
+libs/vosk-aar/
+libs/jna-aar/
+model_dl/
+app/src/main/assets/model-cn/
+
+# Local probe artifacts
+tools/_speed_probe/
+tools/__pycache__/
+__pycache__/
