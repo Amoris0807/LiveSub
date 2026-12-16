@@ -390,8 +390,30 @@ class SubtitleStage(QFrame):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
 
+        self._course_mode = False
+        self._active = False
         self._kicker_idle = "●  实时字幕  /  LIVE CAPTION"
         self.set_idle()
+
+    def _caption_kicker(self) -> str:
+        return (
+            "●  网课模式  /  LECTURE"
+            if self._course_mode
+            else "●  实时字幕  /  LIVE CAPTION"
+        )
+
+    def set_course_mode(self, enabled: bool) -> None:
+        """Switch the editorial stage between home viewing and lecture mode."""
+        self._course_mode = bool(enabled)
+        self._kicker_idle = (
+            "●  网课模式  /  LECTURE MODE"
+            if self._course_mode
+            else "●  实时字幕  /  LIVE CAPTION"
+        )
+        if self._active:
+            self.kicker.setText(self._caption_kicker())
+        else:
+            self.set_idle()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -447,29 +469,50 @@ class SubtitleStage(QFrame):
         self.caption.setText(text)
 
     def set_idle(self) -> None:
+        self._active = False
         self.kicker.setText(self._kicker_idle)
         self.kicker.setStyleSheet(f"color: {MUTED_2};")
-        self._set_caption("为正在播放的视频，配上实时字幕。", "#A9B6C9")
+        if self._course_mode:
+            self._set_caption("网课精听，倍速也能跟上。", "#C6D2E2")
+        else:
+            self._set_caption("为正在播放的视频，配上实时字幕。", "#A9B6C9")
         self.time_label.setText("00:00")
-        self.hint.setText("点击下方「开始配字幕」，播放器里放什么就识别什么，无需导入视频文件。")
+        if self._course_mode:
+            self.hint.setText(
+                "网课模式：自动还原倍速、保留课堂术语和重点；结束后可在左下角导出课堂笔记。"
+            )
+        else:
+            self.hint.setText("点击下方「开始配字幕」，播放器里放什么就识别什么，无需导入视频文件。")
         self.update()
 
     def set_listening(self) -> None:
-        self.kicker.setText("●  实时字幕  /  LISTENING")
+        self._active = True
+        self.kicker.setText(
+            "●  网课模式  /  LISTENING"
+            if self._course_mode
+            else "●  实时字幕  /  LISTENING"
+        )
         self.kicker.setStyleSheet(f"color: {TEAL};")
-        self._set_caption("正在聆听系统声音…", "#B9C7DA")
+        self._set_caption(
+            "正在聆听网课讲解…" if self._course_mode else "正在聆听系统声音…", "#B9C7DA"
+        )
         self.time_label.setText("00:00")
-        self.hint.setText("现在播放视频即可，字幕会在识别完成后自动出现。")
+        if self._course_mode:
+            self.hint.setText("倍速播放也可以：检测到倍速后自动还原；术语和课堂主题下一句生效。")
+        else:
+            self.hint.setText("现在播放视频即可，字幕会在识别完成后自动出现。")
         self.update()
 
     def set_partial(self, text: str, start: float) -> None:
-        self.kicker.setText("●  实时字幕  /  LIVE CAPTION")
+        self._active = True
+        self.kicker.setText(self._caption_kicker())
         self.kicker.setStyleSheet(f"color: {BRASS};")
         self._set_caption(text + "…", "#D6DFEC")
         self.time_label.setText(self._mmss(start))
 
     def set_final(self, text: str, start: float) -> None:
-        self.kicker.setText("●  实时字幕  /  LIVE CAPTION")
+        self._active = True
+        self.kicker.setText(self._caption_kicker())
         self.kicker.setStyleSheet(f"color: {BRASS};")
         self._set_caption(text, "#FBF8F1")
         self.time_label.setText(self._mmss(start))
@@ -569,6 +612,10 @@ class HistoryPanel(QFrame):
         self.setObjectName("historyPanel")
         self.setMinimumHeight(160)
         self.entries: list[tuple[float, float, str, str]] = []
+        self._course_mode = False
+        self._notes_title = "LiveSub 网课笔记"
+        self._notes_topic = ""
+        self._notes_hotwords: list[str] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 14, 16, 12)
@@ -580,6 +627,12 @@ class HistoryPanel(QFrame):
         title.setObjectName("cardTitle")
         self.count_label = QLabel("0 条")
         self.count_label.setObjectName("cardSub")
+        self.notes_button = QPushButton("导出笔记")
+        self.notes_button.setObjectName("secondaryButton")
+        self.notes_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.notes_button.setStyleSheet("padding: 5px 10px; font-size: 11px;")
+        self.notes_button.setToolTip("导出 Markdown 课堂笔记：课程主题、术语热词与完整字幕实录")
+        self.notes_button.setVisible(False)
         self.export_button = QPushButton("导出 SRT")
         self.export_button.setObjectName("secondaryButton")
         self.export_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -591,6 +644,7 @@ class HistoryPanel(QFrame):
         header.addWidget(title)
         header.addWidget(self.count_label)
         header.addStretch(1)
+        header.addWidget(self.notes_button)
         header.addWidget(self.export_button)
         header.addWidget(self.clear_button)
         root.addLayout(header)
@@ -604,11 +658,23 @@ class HistoryPanel(QFrame):
         root.addWidget(self.view, 1)
 
         self.export_button.clicked.connect(self._on_export_clicked)
+        self.notes_button.clicked.connect(self._on_notes_clicked)
         self.clear_button.clicked.connect(self.clear_history)
         self._refresh_placeholder()
 
+    def set_course_mode(self, enabled: bool) -> None:
+        self._course_mode = bool(enabled)
+        self.notes_button.setVisible(self._course_mode)
+        self._refresh_placeholder()
+
+    def set_notes_context(self, title: str, topic: str, hotwords: list[str]) -> None:
+        self._notes_title = (title or "LiveSub 网课笔记").strip() or "LiveSub 网课笔记"
+        self._notes_topic = " ".join(str(topic or "").split())[:60]
+        self._notes_hotwords = [str(term) for term in (hotwords or []) if term]
+
     def _refresh_placeholder(self) -> None:
         has_entries = bool(self.entries)
+        self.notes_button.setEnabled(has_entries)
         self.export_button.setEnabled(has_entries)
         self.clear_button.setEnabled(has_entries)
         self.count_label.setText(f"{len(self.entries)} 条")
@@ -669,6 +735,90 @@ class HistoryPanel(QFrame):
         with open(target, "w", encoding="utf-8-sig", newline="\n") as handle:
             handle.write(self.srt_text())
         return target
+
+    @staticmethod
+    def _note_stamp(seconds: float) -> str:
+        seconds = max(0, int(seconds))
+        hours, rem = divmod(seconds, 3600)
+        minutes, secs = divmod(rem, 60)
+        if hours:
+            return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+        return f"{minutes:02d}:{secs:02d}"
+
+    def markdown_notes(
+        self,
+        generated_at: datetime | None = None,
+        title: str | None = None,
+        topic: str | None = None,
+        hotwords: list[str] | None = None,
+    ) -> str:
+        """Render a lecture note: metadata, glossary and timed transcript."""
+        if not self.entries:
+            return ""
+        heading = (title if title is not None else self._notes_title).strip() or "LiveSub 网课笔记"
+        clean_topic = " ".join(
+            str(topic if topic is not None else self._notes_topic or "").split()
+        )[:60]
+        terms = hotwords if hotwords is not None else self._notes_hotwords
+        terms = [str(term) for term in terms if term]
+        when = generated_at or datetime.now()
+        first_start = min(item[0] for item in self.entries)
+        last_end = max(item[1] if item[1] > item[0] else item[0] for item in self.entries)
+        lines = [
+            f"# {heading}",
+            "",
+            f"> 生成时间：{when.strftime('%Y-%m-%d %H:%M')} · 字幕：{len(self.entries)} 条 · "
+            f"时长：{self._note_stamp(last_end - first_start)}",
+        ]
+        if clean_topic:
+            lines.append(f"- **课程主题**：{clean_topic}")
+        if terms:
+            lines.append(f"- **术语热词**：{'、'.join(terms)}")
+        lines += ["", "## 课堂实录", ""]
+        for start, _end, text, _lang in self.entries:
+            lines.append(f"**[{self._note_stamp(start)}]** {text}")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    def export_notes_to(
+        self,
+        path: str | Path,
+        generated_at: datetime | None = None,
+        title: str | None = None,
+        topic: str | None = None,
+        hotwords: list[str] | None = None,
+    ) -> Path:
+        target = Path(path)
+        if target.suffix.lower() not in (".md", ".markdown"):
+            target = target.with_suffix(".md")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(self.markdown_notes(generated_at, title, topic, hotwords))
+        return target
+
+    def _default_notes_path(self) -> Path:
+        videos = Path.home() / "Videos"
+        folder = videos if videos.is_dir() else ROOT
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        return folder / f"LiveSub网课笔记_{stamp}.md"
+
+    def _on_notes_clicked(self) -> None:
+        if not self.entries:
+            return
+        path, _selected = QFileDialog.getSaveFileName(
+            self,
+            "导出课堂笔记",
+            str(self._default_notes_path()),
+            "Markdown 课堂笔记 (*.md)",
+        )
+        if not path:
+            return
+        try:
+            target = self.export_notes_to(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "导出失败", f"课堂笔记没有写入：{exc}")
+            return
+        QMessageBox.information(self, "导出完成", f"课堂笔记已保存到：\n{target}")
 
     def _default_export_path(self) -> Path:
         videos = Path.home() / "Videos"

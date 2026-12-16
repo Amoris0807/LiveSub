@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from .catalog import LANGUAGE_PROMPTS, MODEL_ORDER, MODEL_SPECS
+from .catalog import LANGUAGE_PROMPTS, MODEL_ORDER, MODEL_SPECS, course_prompt
 from .config import MODELS_DIR
 
 try:  # Traditional -> Simplified conversion for Chinese output.
@@ -388,11 +388,15 @@ class Transcriber:
         language: str = "auto",
         prefer_gpu: bool = True,
         hotwords: Optional[list[str]] = None,
+        course_mode: bool = False,
+        course_topic: str = "",
     ) -> None:
         self.model_key = model_key
         self.language = language
         self.prefer_gpu = prefer_gpu
         self.hotwords = list(hotwords or [])
+        self.course_mode = bool(course_mode)
+        self.course_topic = " ".join(str(course_topic or "").split())[:60]
         self.model = None
         self.device_label = ""
         self.fallback_note = ""
@@ -400,6 +404,21 @@ class Transcriber:
 
     def set_hotwords(self, terms: list[str]) -> None:
         self.hotwords = [term for term in terms if term]
+
+    def set_course_mode(self, enabled: bool, topic: str = "") -> None:
+        self.course_mode = bool(enabled)
+        self.course_topic = " ".join(str(topic or "").split())[:60]
+
+    def _prompt_for(self, choice: str) -> Optional[str]:
+        parts: list[str] = []
+        base = LANGUAGE_PROMPTS.get(choice)
+        if base:
+            parts.append(base)
+        if self.course_mode:
+            lecture = course_prompt(choice, self.course_topic)
+            if lecture and lecture not in parts:
+                parts.append(lecture)
+        return " ".join(parts) if parts else None
 
     @property
     def loaded(self) -> bool:
@@ -487,7 +506,7 @@ class Transcriber:
         # "zh_mix" and "zh_dialect" are presets on top of Whisper's Chinese
         # decoder: they keep language="zh" but add a short final-only prompt.
         effective_language = "zh" if choice in ("zh_mix", "zh_dialect") else choice
-        prompt = LANGUAGE_PROMPTS.get(choice)
+        prompt = self._prompt_for(choice)
         lang_code = None if effective_language == "auto" else effective_language
         kwargs: dict = dict(
             language=lang_code,

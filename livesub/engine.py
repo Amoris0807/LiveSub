@@ -85,12 +85,14 @@ class CaptureThread(QThread):
         segmenter.uid = max(0, int(previous_uid))
         return segmenter
 
-    def _dispatch(self, events, time_scale: float = 1.0) -> None:
+    def _dispatch(
+        self, events, time_scale: float = 1.0, base_time: float = 0.0
+    ) -> None:
         for event in events:
             if event.kind == "start":
                 continue
-            start = event.start * time_scale
-            end = event.end * time_scale
+            start = base_time + event.start * time_scale
+            end = base_time + event.end * time_scale
             if event.kind == "partial":
                 # Never let stale partials pile up behind slow inference.
                 if self.asr_queue.qsize() < 10:
@@ -125,9 +127,14 @@ class CaptureThread(QThread):
         auto_candidate: Optional[int] = None
         auto_hits = 0
         pending = np.zeros(0, dtype=np.float32)
+        # Real-time position of the current segmenter's sample 0.  Switching
+        # playback speed restarts the segmenter, so without this offset its
+        # timestamps would jump back to zero on every automatic speed change.
+        timeline_offset = 0.0
+        segmenter_frames = 0
 
         def consume(mono_audio: np.ndarray, force: bool = False) -> None:
-            nonlocal pending
+            nonlocal pending, segmenter_frames
             if mono_audio.size == 0:
                 return
             pending = (
@@ -139,34 +146,44 @@ class CaptureThread(QThread):
                 if self.stop_event.is_set() and not force:
                     break
                 prob = speech_detector(frame) if speech_detector is not None else None
-                self._dispatch(segmenter.feed(frame, speech_prob=prob), time_scale)
+                events = segmenter.feed(frame, speech_prob=prob)
+                self._dispatch(events, time_scale, timeline_offset)
+                segmenter_frames += 1
 
         def flush_current() -> None:
-            nonlocal pending
+            nonlocal pending, segmenter_frames
             if normalizer is not None:
                 consume(normalizer.flush(), force=True)
             while pending.size >= FRAME_SAMPLES:
                 frame = pending[:FRAME_SAMPLES]
                 pending = pending[FRAME_SAMPLES:]
                 prob = speech_detector(frame) if speech_detector is not None else None
-                self._dispatch(segmenter.feed(frame, speech_prob=prob), time_scale)
+                events = segmenter.feed(frame, speech_prob=prob)
+                self._dispatch(events, time_scale, timeline_offset)
+                segmenter_frames += 1
             if pending.size:
                 padded = np.zeros(FRAME_SAMPLES, dtype=np.float32)
                 padded[: min(pending.size, FRAME_SAMPLES)] = pending[:FRAME_SAMPLES]
                 prob = speech_detector(padded) if speech_detector is not None else None
-                self._dispatch(
-                    segmenter.feed(padded, speech_prob=prob if prob is not None else 0.0),
-                    time_scale,
+                events = segmenter.feed(
+                    padded, speech_prob=prob if prob is not None else 0.0
                 )
-            self._dispatch(segmenter.flush(), time_scale)
+                self._dispatch(events, time_scale, timeline_offset)
+                segmenter_frames += 1
+            self._dispatch(segmenter.flush(), time_scale, timeline_offset)
             pending = np.zeros(0, dtype=np.float32)
 
         def switch_speed(new_percent: int) -> None:
             nonlocal normalizer, segmenter, time_scale, current_percent, speed
+            nonlocal timeline_offset, segmenter_frames
             previous_uid = segmenter.uid
             # Finish the current utterance in the old time base before the
             # sample-rate relationship changes.
             flush_current()
+            timeline_offset += (
+                segmenter_frames * FRAME_SAMPLES / CAPTURE_RATE * time_scale
+            )
+            segmenter_frames = 0
             speed = speed_to_float(new_percent)
             normalizer = TimeStretchNormalizer(speed) if speed > 1.02 else None
             time_scale = 1.0 / speed if normalizer is not None else 1.0
@@ -512,6 +529,9 @@ class RecognitionEngine(QObject):
 
     def set_hotwords(self, terms: list[str]) -> None:
         self.transcriber.set_hotwords(terms)
+
+    def set_course_mode(self, enabled: bool, topic: str = "") -> None:
+        self.transcriber.set_course_mode(enabled, topic)
 
     # ---------------------------------------------------------------- capture
     def start_listening(

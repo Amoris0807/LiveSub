@@ -91,8 +91,16 @@ class MainWindow(QMainWindow):
         self.resize(1280, 860)
 
         self.settings: Settings = load_settings()
+        if self.settings.course_mode:
+            # Course mode is a "ready to study" preset: automatic speed,
+            # context caption and a Chinese lecture prompt are the defaults.
+            self.settings.speed_auto = True
+            self.settings.overlay_context = True
+            if self.settings.language == "auto":
+                self.settings.language = "zh"
         self.engine = RecognitionEngine(self)
         self.engine.set_hotwords(self.settings.hotwords)
+        self.engine.set_course_mode(self.settings.course_mode, self.settings.course_topic)
 
         self._state = "idle"
         self._devices: list[LoopbackDevice] = []
@@ -195,6 +203,7 @@ class MainWindow(QMainWindow):
         body.addWidget(right)
         outer.addLayout(body, 1)
         outer.addWidget(self._build_footer())
+        self._apply_course_ui()
 
     def _build_header(self) -> QHBoxLayout:
         header = QHBoxLayout()
@@ -213,11 +222,31 @@ class MainWindow(QMainWindow):
         top.addWidget(version, 0, Qt.AlignmentFlag.AlignBaseline)
         top.addStretch(1)
         titles.addLayout(top)
-        tagline = QLabel("让电脑里正在播放的一切，都长出字幕")
-        tagline.setObjectName("brandTag")
-        titles.addWidget(tagline)
+        self.tagline = QLabel("让电脑里正在播放的一切，都长出字幕")
+        self.tagline.setObjectName("brandTag")
+        titles.addWidget(self.tagline)
         header.addLayout(titles)
         header.addStretch(1)
+
+        self.course_badge = QFrame()
+        self.course_badge.setObjectName("courseBadge")
+        badge_layout = QHBoxLayout(self.course_badge)
+        badge_layout.setContentsMargins(12, 5, 8, 5)
+        badge_layout.setSpacing(8)
+        self.course_title = QLabel("网课模式")
+        self.course_title.setObjectName("courseTitle")
+        self.course_sub = QLabel("倍速精听")
+        self.course_sub.setObjectName("courseSub")
+        self.course_mode_toggle = ToggleSwitch()
+        self.course_mode_toggle.set_checked_silent(self.settings.course_mode)
+        self.course_mode_toggle.setToolTip(
+            "网课特化：自动检测并还原倍速、显示上一句、保留课堂术语；结束后可导出 Markdown 课堂笔记"
+        )
+        badge_layout.addWidget(self.course_title)
+        badge_layout.addWidget(self.course_sub)
+        badge_layout.addWidget(self.course_mode_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.course_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.status_pill = StatusPill("待机", "idle")
         header.addWidget(self.status_pill, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
@@ -345,6 +374,32 @@ class MainWindow(QMainWindow):
         hot_hint.setObjectName("hintLabel")
         hot_hint.setWordWrap(True)
         b.addWidget(hot_hint)
+
+        self.course_context_box = QWidget()
+        course_layout = QVBoxLayout(self.course_context_box)
+        course_layout.setContentsMargins(0, 2, 0, 2)
+        course_layout.setSpacing(4)
+        self.course_topic_label = QLabel("课程主题（可选）")
+        self.course_topic_label.setObjectName("fieldLabel")
+        self.course_topic_edit = QLineEdit()
+        self.course_topic_edit.setObjectName("courseEdit")
+        self.course_topic_edit.setPlaceholderText("例如：高等数学 · 傅里叶变换")
+        self.course_topic_edit.setMaxLength(60)
+        self.course_topic_edit.setClearButtonEnabled(True)
+        self.course_topic_edit.setText(self.settings.course_topic)
+        self.course_topic_edit.setToolTip(
+            "填写课程名或当前章节（最多 60 字）。它会加入转写提示，帮助 AI 保留课堂术语和上下文。"
+        )
+        self.course_topic_hint = QLabel(
+            "网课模式专属：提示 AI 按课堂讲解保留术语、公式读法与例子；下一句生效。"
+        )
+        self.course_topic_hint.setObjectName("hintLabel")
+        self.course_topic_hint.setWordWrap(True)
+        course_layout.addWidget(self.course_topic_label)
+        course_layout.addWidget(self.course_topic_edit)
+        course_layout.addWidget(self.course_topic_hint)
+        self.course_context_box.setVisible(False)
+        b.addWidget(self.course_context_box)
 
         gpu_row = QHBoxLayout()
         gpu_row.setSpacing(8)
@@ -532,6 +587,8 @@ class MainWindow(QMainWindow):
         self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         self.hotword_edit.editingFinished.connect(self._on_hotwords_changed)
+        self.course_mode_toggle.toggled.connect(self._on_course_mode_toggled)
+        self.course_topic_edit.editingFinished.connect(self._on_course_topic_changed)
         self.gpu_toggle.toggled.connect(self._on_gpu_toggled)
         self.model_action_button.clicked.connect(self._on_model_action_clicked)
         self.show_overlay_toggle.toggled.connect(self._on_show_overlay_toggled)
@@ -592,6 +649,8 @@ class MainWindow(QMainWindow):
         self.model_combo.setEnabled(can_edit_model)
         self.language_combo.setEnabled(can_edit_model)
         self.gpu_toggle.setEnabled(can_edit_model)
+        self.course_mode_toggle.setEnabled(not busy)
+        self.course_topic_edit.setEnabled((not busy) and self.settings.course_mode)
 
         self._sync_start_button()
         self._sync_model_action_button()
@@ -614,7 +673,9 @@ class MainWindow(QMainWindow):
                 text = "模型加载中…"
             self.audio_panel.set_button(text, False, False)
         else:
-            self.audio_panel.set_button("开始配字幕", True, False)
+            self.audio_panel.set_button(
+                "开始网课精听" if self.settings.course_mode else "开始配字幕", True, False
+            )
 
     def _sync_model_action_button(self) -> None:
         button = self.model_action_button
@@ -887,6 +948,7 @@ class MainWindow(QMainWindow):
         self.settings.hotwords = terms
         self.engine.set_hotwords(terms)
         self._save()
+        self._sync_course_notes_context()
         if terms:
             preview = "、".join(terms[:4]) + ("…" if len(terms) > 4 else "")
             self._set_status(
@@ -895,6 +957,106 @@ class MainWindow(QMainWindow):
             )
         else:
             self._set_status("专有名词热词表已清空", "info")
+
+    # --------------------------------------------------------------- course mode
+    def _sync_course_notes_context(self) -> None:
+        self.history.set_notes_context(
+            "LiveSub 网课笔记", self.settings.course_topic, self.settings.hotwords
+        )
+
+    def _update_course_badge(self) -> None:
+        active = bool(self.settings.course_mode)
+        self.course_badge.setProperty("active", active)
+        self.course_title.setProperty("active", active)
+        repolish(self.course_badge)
+        repolish(self.course_title)
+        self.course_sub.setText("倍速精听 · 已开启" if active else "倍速精听")
+        self.tagline.setText(
+            "网课精听：倍速不漏重点，课后一键整理笔记"
+            if active
+            else "让电脑里正在播放的一切，都长出字幕"
+        )
+
+    def _apply_course_ui(self) -> None:
+        active = bool(self.settings.course_mode)
+        self.course_mode_toggle.blockSignals(True)
+        self.course_mode_toggle.set_checked_silent(active)
+        self.course_mode_toggle.blockSignals(False)
+        self.course_context_box.setVisible(active)
+        self.course_topic_edit.setText(self.settings.course_topic)
+        self.stage.set_course_mode(active)
+        self.history.set_course_mode(active)
+        self._sync_course_notes_context()
+        self._update_course_badge()
+
+    def _on_course_mode_toggled(self, checked: bool) -> None:
+        if self._recording_busy():
+            self.course_mode_toggle.blockSignals(True)
+            self.course_mode_toggle.set_checked_silent(not bool(checked))
+            self.course_mode_toggle.blockSignals(False)
+            self._set_status("正在配字幕时不能切换网课模式，请先停止", "warn")
+            return
+        self.settings.course_mode = bool(checked)
+        if checked:
+            self.settings.speed_auto = True
+            self.settings.overlay_context = True
+            if self.settings.language == "auto":
+                self.settings.language = "zh"
+            self.engine.set_language(self.settings.language)
+            self._detected_speed_percent = None
+            self.speed_combo.blockSignals(True)
+            index = self.speed_combo.findData(AUTO_SPEED)
+            if index >= 0:
+                self.speed_combo.setCurrentIndex(index)
+            self.speed_combo.blockSignals(False)
+            self.overlay_context_toggle.blockSignals(True)
+            self.overlay_context_toggle.set_checked_silent(True)
+            self.overlay_context_toggle.blockSignals(False)
+            self.overlay.set_context_enabled(True)
+            lang_index = self.language_combo.findData(self.settings.language)
+            if lang_index >= 0:
+                self.language_combo.blockSignals(True)
+                self.language_combo.setCurrentIndex(lang_index)
+                self.language_combo.blockSignals(False)
+            self.audio_panel.set_speed(AUTO_SPEED)
+        else:
+            self.audio_panel.set_speed(
+                AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+            )
+        self.engine.set_course_mode(self.settings.course_mode, self.settings.course_topic)
+        self._save()
+        self._apply_course_ui()
+        self._sync_controls()
+        if checked:
+            topic_note = (
+                f"；课程主题「{self.settings.course_topic}」"
+                if self.settings.course_topic
+                else ""
+            )
+            self._set_status(
+                "网课模式已开启：自动检测倍速 + 显示上一句 + 课堂提示词"
+                f"{topic_note}；结束后可导出课堂笔记",
+                "ok",
+            )
+        else:
+            self._set_status("网课模式已关闭，字幕与导出保持普通模式", "info")
+
+    def _on_course_topic_changed(self) -> None:
+        topic = " ".join(self.course_topic_edit.text().split())[:60]
+        if topic != self.course_topic_edit.text():
+            self.course_topic_edit.setText(topic)
+        if topic == self.settings.course_topic:
+            return
+        self.settings.course_topic = topic
+        self.engine.set_course_mode(self.settings.course_mode, topic)
+        self._sync_course_notes_context()
+        self._save()
+        if topic:
+            self._set_status(
+                f"课程主题已设为「{topic}」，会用于后续课堂识别的上下文提示", "info"
+            )
+        else:
+            self._set_status("已清除课程主题", "info")
 
     def _on_gpu_toggled(self, checked: bool) -> None:
         if self._recording_busy():
@@ -1093,7 +1255,13 @@ class MainWindow(QMainWindow):
         self.audio_panel.waveform.clear()
         self.stage.set_listening()
         self.overlay.set_session_active(True)
-        self._set_status(f"正在启动字幕 · 准备聆听「{device.name}」…", "info")
+        if self.settings.course_mode:
+            self._set_status(
+                f"网课模式 · 正在准备聆听「{device.name}」（自动倍速 / 课堂提示）…",
+                "info",
+            )
+        else:
+            self._set_status(f"正在启动字幕 · 准备聆听「{device.name}」…", "info")
         ok = self.engine.start_listening(
             device.id,
             device.name,
@@ -1156,11 +1324,12 @@ class MainWindow(QMainWindow):
             speed_suffix = f" · 倍速适配 {speed_label(self.settings.speed_percent)}"
         else:
             speed_suffix = ""
+        prefix = "网课模式 · 正在配字幕" if self.settings.course_mode else "正在配字幕"
         if warning:
             self._set_status(f"{warning}，已开始配字幕{speed_suffix}", "warn")
         else:
             self._set_status(
-                f"正在配字幕 · 正在聆听「{device_name}」{speed_suffix}", "ok"
+                f"{prefix} · 正在聆听「{device_name}」{speed_suffix}", "ok"
             )
 
     def _on_speed_detected(self, percent: int, confidence: float, syllable_hz: float) -> None:
@@ -1168,9 +1337,14 @@ class MainWindow(QMainWindow):
             return
         self._detected_speed_percent = int(percent)
         self.audio_panel.set_speed(int(percent))
-        self.stage.hint.setText(
-            f"自动检测到约 {speed_label(percent)} 倍速，已还原语速再识别。"
-        )
+        if self.settings.course_mode:
+            self.stage.hint.setText(
+                f"自动检测到约 {speed_label(percent)} 倍速，已还原语速；继续听讲，术语与重点会自动记录。"
+            )
+        else:
+            self.stage.hint.setText(
+                f"自动检测到约 {speed_label(percent)} 倍速，已还原语速再识别。"
+            )
         self._set_status(
             f"自动检测到 {speed_label(percent)} 倍速 · 已启用 WSOLA 语速还原（语速 {syllable_hz:.1f} 音节/秒）",
             "ok",
@@ -1225,7 +1399,13 @@ class MainWindow(QMainWindow):
             return
         count = len(self.history.entries)
         if count:
-            self._set_status(f"已停止 · 共记录 {count} 条字幕，可在左下角导出 SRT", "ok")
+            if self.settings.course_mode:
+                self._set_status(
+                    f"网课结束 · 共记录 {count} 条，可在左下角导出课堂笔记或 SRT",
+                    "ok",
+                )
+            else:
+                self._set_status(f"已停止 · 共记录 {count} 条字幕，可在左下角导出 SRT", "ok")
         else:
             self._set_status("已停止 · 这次没有识别到语音", "idle")
 

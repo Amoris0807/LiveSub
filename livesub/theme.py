@@ -156,7 +156,7 @@ QComboBox QAbstractItemView::item {{
     padding: 2px 8px;
     border-radius: 5px;
 }}
-QLineEdit#hotwordEdit {{
+QLineEdit#hotwordEdit, QLineEdit#courseEdit {{
     min-height: 34px;
     padding: 0 10px;
     color: {TEXT};
@@ -167,9 +167,32 @@ QLineEdit#hotwordEdit {{
     selection-color: #FFFFFF;
     placeholder-text-color: {MUTED_2};
 }}
-QLineEdit#hotwordEdit:focus {{
+QLineEdit#hotwordEdit:focus, QLineEdit#courseEdit:focus {{
     border-color: {BRASS_DARK};
     background-color: #0B1320;
+}}
+QFrame#courseBadge {{
+    background-color: #0E1727;
+    border: 1px solid #2B3D56;
+    border-radius: 17px;
+}}
+QFrame#courseBadge[active="true"] {{
+    background-color: #1C1A10;
+    border: 1px solid #8C6A2D;
+}}
+QLabel#courseTitle {{
+    color: #D7DEE9;
+    font-size: 12px;
+    font-weight: 600;
+    background: transparent;
+}}
+QLabel#courseTitle[active="true"] {{
+    color: #F4D08A;
+}}
+QLabel#courseSub {{
+    color: #7F91AA;
+    font-size: 10px;
+    background: transparent;
 }}
 QPushButton {{
     font-size: 12px;

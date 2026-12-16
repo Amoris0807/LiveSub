@@ -78,6 +78,14 @@ ZH_PROMPT = "以下是视频中的人物对话，请使用简体中文转写，�
 MIXED_PROMPT = "以下是中英混合对话，保留英文单词与缩写，请转写为简体中文。"
 DIALECT_PROMPT = "以下是带有方言口音的对话，请结合语境准确转写为简体中文。"
 CANTONESE_PROMPT = "以下是粤语对话，请保留粤语口语用字转写。"
+COURSE_PROMPT_ZH = (
+    "这是一段网课或讲座录音，请准确保留老师讲解的术语、定义、公式读法、"
+    "英文缩写与例子，并按讲解顺序用简体中文转写。"
+)
+COURSE_PROMPT_EN = (
+    "This is a recorded online lecture. Transcribe accurately in order, "
+    "preserving technical terms, definitions, formulas, abbreviations and examples."
+)
 
 LANGUAGE_PROMPTS = {
     "zh_mix": MIXED_PROMPT,
@@ -88,3 +96,19 @@ LANGUAGE_PROMPTS = {
 
 def language_prompt(language: str) -> str | None:
     return LANGUAGE_PROMPTS.get(language)
+
+
+def course_prompt(language: str, topic: str = "") -> str | None:
+    """Extra transcription hint used by the lecture/course mode.
+
+    The language-specific prompt is still supplied by ``language_prompt``;
+    this text only adds lecture context and the optional course topic.
+    """
+    clean_topic = " ".join(str(topic or "").split())[:60]
+    if language in ("auto", "zh", "zh_mix", "zh_dialect", "yue"):
+        base = COURSE_PROMPT_ZH
+        return base + (f"课程主题：{clean_topic}。" if clean_topic else "")
+    if language == "en":
+        base = COURSE_PROMPT_EN
+        return base + (f" Lecture topic: {clean_topic}." if clean_topic else "")
+    return None

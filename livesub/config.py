@@ -12,7 +12,7 @@ from .catalog import LANGUAGE_LABELS, MODEL_SPECS
 
 APP_NAME = "LiveSub"
 APP_TITLE = "LiveSub · AI 视频字幕"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 # Playback speeds offered by the UI.  Values are percentages so they survive
 # JSON round-trips without floating point surprises.  AUTO_SPEED (0) asks the
@@ -47,6 +47,8 @@ class Settings:
     language: str = "auto"
     prefer_gpu: bool = True
     hotwords: list[str] = field(default_factory=list)
+    course_mode: bool = False
+    course_topic: str = ""
 
     # Overlay
     font_size: int = 38
@@ -76,6 +78,8 @@ class Settings:
             data["language"] = "auto"
         data["prefer_gpu"] = bool(data.get("prefer_gpu", True))
         data["hotwords"] = parse_hotwords(data.get("hotwords"))
+        data["course_mode"] = bool(data.get("course_mode", False))
+        data["course_topic"] = re.sub(r"\s+", " ", str(data.get("course_topic") or "")).strip()[:60]
 
         data["font_size"] = _clamp_int(data.get("font_size"), 20, 84, 38)
         data["opacity"] = _clamp_int(data.get("opacity"), 25, 95, 74)

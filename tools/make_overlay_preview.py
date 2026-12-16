@@ -48,10 +48,10 @@ def build_background(width: int = 1600, height: int = 620) -> Image.Image:
             continue
     if small_font is None:
         small_font = ImageFont.load_default()
-    draw.text((56, 14), "正在播放 · 示例视频画面", font=small_font, fill=(241, 236, 226, 220))
+    draw.text((56, 14), "正在播放 · 网课示例画面", font=small_font, fill=(241, 236, 226, 220))
     draw.text(
         (width - 196, 14),
-        "LiveSub 字幕预览",
+        "LiveSub 网课模式",
         font=small_font,
         fill=(247, 217, 147, 220),
     )
@@ -72,8 +72,8 @@ def main() -> int:
     try:
         overlay.set_session_active(True)
         overlay.set_final(
-            "今晚八点，我们会在电影院门口见面，不要迟到。",
-            "画面很精彩，配乐也很好听。",
+            "记住：时域里的卷积，在频域里会变成乘法。",
+            "今天我们从傅里叶变换的物理意义讲起。",
         )
         overlay.show()
         for _ in range(12):

@@ -17,24 +17,22 @@ REPO = "Amoris0807/LiveSub"
 API = "https://api.github.com"
 UPLOAD = "https://uploads.github.com"
 
-RELEASE_BODY = """## LiveSub for Windows 1.2.0
+RELEASE_BODY = """## LiveSub for Windows 1.3.0
 
 ### 新增
-- **倍速自动检测（默认）**：从系统声音本身的音节节奏估计约 1.5×–3× 播放倍速，连续两次判断一致后自动用 WSOLA 还原语速；1.25× 保留手动选择。开始后约 7–8 秒生效，状态栏会显示检测结果。
-- **KTV 两行字幕 + 更短切分**：VAD 静音阈值 448→288 ms，最长单句 14→7 秒；长句均衡拆成最多两行，短句显示“上一句 + 当前句”，不再出现十几秒长字幕。
-- **专有名词热词**：AI 引擎卡片可填人名/品牌/缩写，最多 24 个、200 字，持久化保存，最终识别每窗偏置、下一句生效。
-- **方言/语言预设**：新增“中文（中英混合）”“中文（方言口音增强）”，配合粤语、自动、英语、日语、韩语；强方言建议后续换大模型或 SenseVoice/FunASR 专门方案。
-- **真实倍速实测更正**：早期 edge-tts 的“+200%”实际被钳制到约 2×，已改用正常 1× 语音 + WSOLA 物理压缩生成真正 3× 测试音频。Whisper small 流式结果：1.5× CER 1.0%→0.0%（6→8 句），2× 1.0%→0.0%（6→8 句），3× 10.9%→1.0%（2→6 句且恢复短句）。
-- **开源调研**：持续记录了可借鉴项目与 hotwords/方言方案，见 [docs/open-source-notes.md](https://github.com/Amoris0807/LiveSub/blob/main/docs/open-source-notes.md)。
+- **网课特化模式**：窗口右上角“网课模式”开关；开启后自动使用自动倍速、显示上一句字幕、中文普通话，并显示“课程主题（可选）”。课堂提示词只加在最终识别上，提示模型保留术语、定义、公式读法与例子。左下角可一键“导出笔记”，生成含课程主题、热词、生成时间与 `[分:秒]` 课堂实录的 Markdown 文件。
+- **自动换速时间轴连续**：修复自动切换倍速后分段器时间戳归零的问题；课堂笔记与字幕时间正常累加。
+- **继续保留 1.2.0 特性**：默认自动检测 1.5×–3× 播放倍速、KTV 两行字幕（VAD 288 ms / 最长单句 7 秒）、专有名词热词（最多 24 个、200 字）、中英混合/方言口音增强/粤语语言预设、上一句字幕。
+- **开源调研**：可借鉴项目、hotwords/方言方案与落地说明见 [docs/open-source-notes.md](https://github.com/Amoris0807/LiveSub/blob/main/docs/open-source-notes.md)。
 
 ### 验证
-- 单元测试 38 项通过（自动倍速检测、热词解析、VAD、KTV 两行字幕、WSOLA、配置迁移、回环、SRT 导出）。
-- 真实主窗口 + WASAPI loopback + 2× 倍速测试音频端到端通过：自动检测 2× 后共 7 条短字幕，上一句字幕正确，停止回 idle。
-- 打包版启动检查通过：窗口 v1.2.0、默认“自动检测”播放倍速、热词输入框、内置 small 模型以 CPU int8 加载就绪。
+- 单元测试 44 项通过（含网课模式预设、课堂提示词合并、课堂笔记导出、时间轴偏移）。
+- 真实主窗口 + WASAPI loopback + 2× 倍速测试音频 + 网课模式端到端通过：自动检测 2×，6–7 条短字幕，上一句字幕正确，课堂笔记导出成功，换速后时间戳从 00:00 连续递增至 00:10 之后。
+- 打包版启动检查通过：窗口 v1.3.0、网课模式开关、自动倍速与热词输入框、内置 small 模型以 CPU int8 加载就绪。
 
 ### 下载
-- `LiveSub-1.2.0-win64.zip`：解压后双击 `LiveSub.exe`，无需安装 Python；内置 `small` 模型；CPU 识别版（不包含 CUDA）。
-- SHA-256：`13103CF880E37D3240BC4FE3DDE511D5FAAD9E08C4B2CC0EDE5FA1573518F018`
+- `LiveSub-1.3.0-win64.zip`：解压后双击 `LiveSub.exe`，无需安装 Python；内置 `small` 模型；CPU 识别版（不包含 CUDA）。
+- SHA-256：`C35B7498745792F0CC8F83600A9CA4027D632D63FF95DD6DED8E57ED5DBFDF67`
 
 Android 手机版 1.0.0 及 APK 见仓库 [`mobile/`](https://github.com/Amoris0807/LiveSub/tree/main/mobile)。
 """
@@ -42,8 +40,8 @@ Android 手机版 1.0.0 及 APK 见仓库 [`mobile/`](https://github.com/Amoris0
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tag", default="v1.2.0")
-    parser.add_argument("--name", default="LiveSub for Windows 1.2.0 · 自动倍速与两行字幕")
+    parser.add_argument("--tag", default="v1.3.0")
+    parser.add_argument("--name", default="LiveSub for Windows 1.3.0 · 网课特化模式")
     parser.add_argument("--asset", action="append", default=[])
     parser.add_argument("--create", action="store_true")
     args = parser.parse_args()

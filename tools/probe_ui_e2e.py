@@ -45,6 +45,7 @@ def main() -> int:
     parser.add_argument("--wav", default=str(ROOT / "test_audio" / "long_dialogue.wav"))
     parser.add_argument("--speed", type=int, default=100)
     parser.add_argument("--auto", action="store_true", help="test automatic speed detection")
+    parser.add_argument("--course", action="store_true", help="test the lecture/course mode preset")
     parser.add_argument("--expected", type=int, default=6)
     parser.add_argument(
         "--screenshot", default=str(ROOT / "docs" / "screenshot_live.png")
@@ -67,6 +68,7 @@ def main() -> int:
     app.setFont(font)
 
     window = MainWindow(auto_init=True)
+    window._hotkeys_registered = True  # tests must not steal the user's hotkeys
     window.show()
     try:
         return _run_session(window, log, started, options)
@@ -82,6 +84,26 @@ def main() -> int:
 
 
 def _run_session(window: MainWindow, log, started: float, options) -> int:
+    if options.course:
+        window.course_mode_toggle.setChecked(True)
+        QApplication.processEvents()
+        window.course_topic_edit.setText("信号与系统 · 傅里叶变换")
+        window._on_course_topic_changed()
+        window.hotword_edit.setText("傅里叶变换，卷积，采样定理")
+        window._on_hotwords_changed()
+        QApplication.processEvents()
+        assert window.settings.course_mode and window.settings.speed_auto
+        assert window.settings.language == "zh"
+        assert window.engine.transcriber.course_mode
+        log(
+            "course mode:",
+            window.settings.course_mode,
+            "| topic:",
+            window.settings.course_topic,
+            "| hotwords:",
+            window.settings.hotwords,
+        )
+
     wait_until(lambda: window._model_phase == "ready", 90, "model ready")
     log("model ready:", window._loaded_device, "| status:", window.status_text.toolTip())
 
@@ -101,7 +123,7 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
     device = window._selected_device()
     assert device is not None and "H25T7" in device.name
     window.language_combo.setCurrentIndex(window.language_combo.findData("zh"))
-    requested_speed = 0 if options.auto else options.speed
+    requested_speed = 0 if (options.auto or options.course) else options.speed
     speed_index = window.speed_combo.findData(requested_speed)
     if speed_index < 0:
         raise RuntimeError(f"speed option not found: {requested_speed}")
@@ -111,7 +133,7 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
         "endpoint:",
         device.name,
         "| speed:",
-        "auto" if options.auto else window.settings.speed_percent,
+        "auto" if (options.auto or options.course) else window.settings.speed_percent,
     )
 
     # Overlay positioning mode should toggle input transparency cleanly.
@@ -131,7 +153,7 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
         target=play_wav_to_device, args=(wav, device.name), daemon=True
     )
     thread.start()
-    if options.auto:
+    if options.auto or options.course:
         wait_until(
             lambda: window._detected_speed_percent == 200,
             20,
@@ -159,7 +181,11 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
     QApplication.processEvents()
     log("captions:", len(window.history.entries))
     for entry in window.history.entries:
-        log("  >", entry[2])
+        log(f"  > [{entry[0]:6.2f}-{entry[1]:6.2f}]", entry[2])
+    starts = [entry[0] for entry in window.history.entries]
+    assert all(
+        later >= earlier - 0.02 for earlier, later in zip(starts, starts[1:])
+    ), f"caption timeline went backwards: {starts}"
 
     last_text = window.history.entries[-1][2]
     assert window.overlay.isVisible(), "overlay should be visible while recording"
@@ -175,22 +201,36 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
         assert window.overlay._prev_label.text() == previous_text, "previous line not shown"
         assert window.overlay._prev_label.isVisible(), "previous line label hidden"
         log("overlay previous line:", previous_text)
-    if options.auto:
+    if options.auto or options.course:
         assert "ADAPT 2×" in window.audio_panel.track_tag.text(), "auto speed tag not updated"
+        assert max(starts) >= 6.0, f"timeline did not advance past speed switch: {starts}"
         joined = " ".join(entry[2] for entry in window.history.entries)
         assert "电影院" in joined and "配乐" in joined and "感谢观看" in joined
     elif options.speed > 100:
         assert "ADAPT" in window.audio_panel.track_tag.text(), "speed tag not updated"
         assert "倍速适配" in window.status_text.toolTip()
     assert "停止" in window.audio_panel.start_button.text()
+    if options.course:
+        assert "网课模式" in window.stage.kicker.text(), "stage should show lecture kicker"
+        assert not window.history.notes_button.isHidden(), "notes button should be available"
+        assert window.history.markdown_notes(), "course notes should render"
     window.grab().save(str(options.screenshot))
 
     window.audio_panel.start_button.click()
     wait_until(lambda: window._state == "idle", 15, "idle after stop")
     log("stopped; status:", window.status_text.toolTip())
     assert not window.overlay.isVisible(), "overlay should hide after the session ends"
-    if options.auto:
+    if options.auto or options.course:
         assert len(window.history.entries) >= max(3, options.expected - 2)
+        if options.course:
+            notes_path = ROOT / "docs" / "sample_notes.md"
+            window.history.export_notes_to(notes_path)
+            notes = notes_path.read_text(encoding="utf-8")
+            assert "信号与系统 · 傅里叶变换" in notes
+            assert "傅里叶变换、卷积、采样定理" in notes
+            assert "## 课堂实录" in notes
+            log("course notes exported:", notes_path.stat().st_size, "bytes")
+            assert "网课结束" in window.status_text.toolTip()
     else:
         assert len(window.history.entries) == options.expected
         srt_path = ROOT / "docs" / "sample_output.srt"
