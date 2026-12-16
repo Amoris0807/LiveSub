@@ -17,11 +17,13 @@ from .audio_capture import (
 )
 from .catalog import MODEL_SPECS
 from .config import (
+    AUTO_SPEED,
     SPEED_OPTIONS,
     sensitivity_to_speech_threshold,
     sensitivity_to_threshold,
     speed_to_float,
 )
+from .speed_detect import PlaybackSpeedDetector
 from .timescale import TimeStretchNormalizer
 from .transcriber import (
     DownloadCancelled,
@@ -47,6 +49,7 @@ class CaptureThread(QThread):
     device_ready = Signal(str, str, str)
     capture_failed = Signal(str)
     capture_ended = Signal()
+    speed_detected = Signal(int, float, float)
 
     def __init__(
         self,
@@ -63,7 +66,24 @@ class CaptureThread(QThread):
         self.sensitivity = sensitivity
         self.asr_queue = asr_queue
         self.stop_event = stop_event
-        self.speed_percent = speed_percent if speed_percent in SPEED_OPTIONS else 100
+        self.auto_speed = int(speed_percent) == AUTO_SPEED
+        self.speed_percent = (
+            100
+            if self.auto_speed or int(speed_percent) not in SPEED_OPTIONS
+            else int(speed_percent)
+        )
+
+    def _make_segmenter(self, previous_uid: int = 0) -> StreamingSegmenter:
+        segmenter = StreamingSegmenter(
+            threshold=sensitivity_to_threshold(self.sensitivity),
+            speech_threshold=sensitivity_to_speech_threshold(self.sensitivity),
+            sample_rate=CAPTURE_RATE,
+            frame_ms=FRAME_MS,
+        )
+        # Speed switches restart the segmenter; keep utterance ids unique for
+        # the lifetime of this capture thread so finals are never deduplicated.
+        segmenter.uid = max(0, int(previous_uid))
+        return segmenter
 
     def _dispatch(self, events, time_scale: float = 1.0) -> None:
         for event in events:
@@ -88,12 +108,7 @@ class CaptureThread(QThread):
                     pass
 
     def run(self) -> None:  # noqa: D401 - QThread entry point
-        segmenter = StreamingSegmenter(
-            threshold=sensitivity_to_threshold(self.sensitivity),
-            speech_threshold=sensitivity_to_speech_threshold(self.sensitivity),
-            sample_rate=CAPTURE_RATE,
-            frame_ms=FRAME_MS,
-        )
+        segmenter = self._make_segmenter()
         speech_detector = None
         try:
             from .speech_vad import SileroSpeechDetector
@@ -104,7 +119,60 @@ class CaptureThread(QThread):
         speed = speed_to_float(self.speed_percent)
         normalizer = TimeStretchNormalizer(speed) if speed > 1.02 else None
         time_scale = 1.0 / speed if normalizer is not None else 1.0
+        current_percent = self.speed_percent
+        auto_speed = self.auto_speed
+        speed_detector = PlaybackSpeedDetector() if auto_speed else None
+        auto_candidate: Optional[int] = None
+        auto_hits = 0
         pending = np.zeros(0, dtype=np.float32)
+
+        def consume(mono_audio: np.ndarray, force: bool = False) -> None:
+            nonlocal pending
+            if mono_audio.size == 0:
+                return
+            pending = (
+                np.concatenate((pending, mono_audio)) if pending.size else mono_audio
+            )
+            while pending.size >= FRAME_SAMPLES:
+                frame = pending[:FRAME_SAMPLES]
+                pending = pending[FRAME_SAMPLES:]
+                if self.stop_event.is_set() and not force:
+                    break
+                prob = speech_detector(frame) if speech_detector is not None else None
+                self._dispatch(segmenter.feed(frame, speech_prob=prob), time_scale)
+
+        def flush_current() -> None:
+            nonlocal pending
+            if normalizer is not None:
+                consume(normalizer.flush(), force=True)
+            while pending.size >= FRAME_SAMPLES:
+                frame = pending[:FRAME_SAMPLES]
+                pending = pending[FRAME_SAMPLES:]
+                prob = speech_detector(frame) if speech_detector is not None else None
+                self._dispatch(segmenter.feed(frame, speech_prob=prob), time_scale)
+            if pending.size:
+                padded = np.zeros(FRAME_SAMPLES, dtype=np.float32)
+                padded[: min(pending.size, FRAME_SAMPLES)] = pending[:FRAME_SAMPLES]
+                prob = speech_detector(padded) if speech_detector is not None else None
+                self._dispatch(
+                    segmenter.feed(padded, speech_prob=prob if prob is not None else 0.0),
+                    time_scale,
+                )
+            self._dispatch(segmenter.flush(), time_scale)
+            pending = np.zeros(0, dtype=np.float32)
+
+        def switch_speed(new_percent: int) -> None:
+            nonlocal normalizer, segmenter, time_scale, current_percent, speed
+            previous_uid = segmenter.uid
+            # Finish the current utterance in the old time base before the
+            # sample-rate relationship changes.
+            flush_current()
+            speed = speed_to_float(new_percent)
+            normalizer = TimeStretchNormalizer(speed) if speed > 1.02 else None
+            time_scale = 1.0 / speed if normalizer is not None else 1.0
+            segmenter = self._make_segmenter(previous_uid)
+            current_percent = new_percent
+
         try:
             with open_loopback(
                 self.device_id, self.device_name, block_frames=RECORD_FRAMES
@@ -123,44 +191,33 @@ class CaptureThread(QThread):
                     # Perceptual-ish scaling for the waveform meter.
                     self.level.emit(min(1.0, (rms / 0.12) ** 0.55))
 
+                    if speed_detector is not None:
+                        suggestion = speed_detector.feed(mono)
+                        if suggestion is not None:
+                            suggested, confidence, syllable_hz = suggestion
+                            if suggested == auto_candidate:
+                                auto_hits += 1
+                            else:
+                                auto_candidate = suggested
+                                auto_hits = 1
+                            if suggested == current_percent:
+                                auto_candidate = None
+                                auto_hits = 0
+                            elif auto_hits >= 2:
+                                switch_speed(suggested)
+                                auto_candidate = None
+                                auto_hits = 0
+                                self.speed_detected.emit(
+                                    suggested, float(confidence), float(syllable_hz)
+                                )
+
                     if normalizer is not None:
                         mono = normalizer.process(mono)
-                    if mono.size == 0:
-                        continue
-                    pending = np.concatenate((pending, mono)) if pending.size else mono
-                    while pending.size >= FRAME_SAMPLES:
-                        frame = pending[:FRAME_SAMPLES]
-                        pending = pending[FRAME_SAMPLES:]
-                        if self.stop_event.is_set():
-                            break
-                        prob = speech_detector(frame) if speech_detector is not None else None
-                        self._dispatch(
-                            segmenter.feed(frame, speech_prob=prob), time_scale
-                        )
+                    consume(mono)
 
                 # Flush the time-stretcher first, then the VAD, so the tail of
                 # a sped-up sentence still reaches the recogniser.
-                if normalizer is not None:
-                    flushed = normalizer.flush()
-                    if flushed.size:
-                        pending = (
-                            np.concatenate((pending, flushed)) if pending.size else flushed
-                        )
-                while pending.size >= FRAME_SAMPLES:
-                    frame = pending[:FRAME_SAMPLES]
-                    pending = pending[FRAME_SAMPLES:]
-                    prob = speech_detector(frame) if speech_detector is not None else None
-                    self._dispatch(
-                        segmenter.feed(frame, speech_prob=prob), time_scale
-                    )
-                # Flush whatever is buffered when the user stops.
-                if pending.size:
-                    padded = np.zeros(FRAME_SAMPLES, dtype=np.float32)
-                    padded[: min(pending.size, FRAME_SAMPLES)] = pending[:FRAME_SAMPLES]
-                    self._dispatch(
-                        segmenter.feed(padded, speech_prob=0.0), time_scale
-                    )
-                self._dispatch(segmenter.flush(), time_scale)
+                flush_current()
         except AudioDeviceError as exc:
             self.capture_failed.emit(str(exc))
         except Exception as exc:  # device unplugged, driver failure, ...
@@ -234,6 +291,7 @@ class RecognitionEngine(QObject):
     partial_text = Signal(int, str, float, float)
     final_text = Signal(int, str, str, float, float)
     capture_error = Signal(str)
+    speed_detected = Signal(int, float, float)
     stopped = Signal()
 
     # Model lifecycle (token lets the UI ignore superseded requests)
@@ -452,6 +510,9 @@ class RecognitionEngine(QObject):
     def set_language(self, language: str) -> None:
         self.transcriber.language = language
 
+    def set_hotwords(self, terms: list[str]) -> None:
+        self.transcriber.set_hotwords(terms)
+
     # ---------------------------------------------------------------- capture
     def start_listening(
         self,
@@ -491,6 +552,7 @@ class RecognitionEngine(QObject):
         self._capture_thread.level.connect(self.level_changed)
         self._capture_thread.device_ready.connect(self._on_device_ready)
         self._capture_thread.capture_failed.connect(self._on_capture_failed)
+        self._capture_thread.speed_detected.connect(self.speed_detected)
         self._asr_thread.partial_result.connect(self._on_partial_result)
         self._asr_thread.final_result.connect(self._on_final_result)
         self._asr_thread.asr_failed.connect(self._on_asr_failed)

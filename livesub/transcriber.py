@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import numpy as np
 
-from .catalog import MODEL_ORDER, MODEL_SPECS
+from .catalog import LANGUAGE_PROMPTS, MODEL_ORDER, MODEL_SPECS
 from .config import MODELS_DIR
 
 try:  # Traditional -> Simplified conversion for Chinese output.
@@ -356,6 +356,29 @@ def to_simplified(text: str) -> str:
         return text
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE).casefold()
+
+
+def strip_prompt_echo(text: str, prompt: Optional[str], hotwords: list[str]) -> str:
+    """Drop results that only parrot our decoding prompt or hotword list."""
+    plain_text = _plain(text)
+    if not plain_text:
+        return ""
+    if prompt:
+        plain_prompt = _plain(prompt)
+        if plain_prompt and (
+            plain_text == plain_prompt
+            or plain_text.startswith(plain_prompt[:12])
+        ):
+            return ""
+    if hotwords:
+        hotword_text = _plain(" ".join(hotwords))
+        if hotword_text and plain_text == hotword_text:
+            return ""
+    return text
+
+
 class Transcriber:
     """Thread-safe wrapper around a lazily loaded faster-whisper model."""
 
@@ -364,14 +387,19 @@ class Transcriber:
         model_key: str = "small",
         language: str = "auto",
         prefer_gpu: bool = True,
+        hotwords: Optional[list[str]] = None,
     ) -> None:
         self.model_key = model_key
         self.language = language
         self.prefer_gpu = prefer_gpu
+        self.hotwords = list(hotwords or [])
         self.model = None
         self.device_label = ""
         self.fallback_note = ""
         self._lock = threading.Lock()
+
+    def set_hotwords(self, terms: list[str]) -> None:
+        self.hotwords = [term for term in terms if term]
 
     @property
     def loaded(self) -> bool:
@@ -455,7 +483,12 @@ class Transcriber:
         model = self.model
         if model is None:
             raise TranscriberError("语音模型尚未就绪")
-        lang_code = None if self.language == "auto" else self.language
+        choice = self.language
+        # "zh_mix" and "zh_dialect" are presets on top of Whisper's Chinese
+        # decoder: they keep language="zh" but add a short final-only prompt.
+        effective_language = "zh" if choice in ("zh_mix", "zh_dialect") else choice
+        prompt = LANGUAGE_PROMPTS.get(choice)
+        lang_code = None if effective_language == "auto" else effective_language
         kwargs: dict = dict(
             language=lang_code,
             task="transcribe",
@@ -476,7 +509,13 @@ class Transcriber:
         # language="zh" is used alone to request simplified Chinese output.
         attempts = [kwargs]
         if not partial:
-            retry = dict(kwargs)
+            biased = dict(kwargs)
+            if prompt:
+                biased["initial_prompt"] = prompt
+            if self.hotwords:
+                biased["hotwords"] = ", ".join(self.hotwords)
+            attempts = [biased]
+            retry = dict(biased)
             retry.update(beam_size=5, best_of=5, temperature=[0.2, 0.4, 0.6])
             attempts.append(retry)
         text = ""
@@ -486,8 +525,15 @@ class Transcriber:
             chunks = [segment.text for segment in segments if segment.text]
             candidate = clean_text(" ".join(chunks))
             attempt_lang = getattr(info, "language", "") or (lang_code or "")
-            if attempt_lang.startswith("zh") or self.language in ("zh", "yue"):
+            if attempt_lang.startswith("zh") or choice in (
+                "zh",
+                "yue",
+                "zh_mix",
+                "zh_dialect",
+            ):
                 candidate = to_simplified(candidate)
+            if not partial:
+                candidate = strip_prompt_echo(candidate, prompt, self.hotwords)
             text = candidate
             if not looks_degenerate(candidate):
                 break

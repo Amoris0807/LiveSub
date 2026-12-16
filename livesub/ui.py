@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QProgressBar,
     QPushButton,
@@ -25,9 +26,11 @@ from .catalog import LANGUAGE_LABELS, LANGUAGES, MODEL_ORDER, MODEL_SPECS
 from .config import (
     APP_TITLE,
     APP_VERSION,
+    AUTO_SPEED,
     SPEED_OPTIONS,
     Settings,
     load_settings,
+    parse_hotwords,
     save_settings,
     speed_label,
 )
@@ -89,6 +92,7 @@ class MainWindow(QMainWindow):
 
         self.settings: Settings = load_settings()
         self.engine = RecognitionEngine(self)
+        self.engine.set_hotwords(self.settings.hotwords)
 
         self._state = "idle"
         self._devices: list[LoopbackDevice] = []
@@ -103,6 +107,7 @@ class MainWindow(QMainWindow):
         self._loaded_device = ""
         self._loaded_note = ""
         self._start_after_model = False
+        self._detected_speed_percent: Optional[int] = None
 
         self._hotkeys_registered = False
         self._hotkey_start_ok = False
@@ -119,7 +124,9 @@ class MainWindow(QMainWindow):
         self._connect_ui()
         self._load_screens()
         self._load_devices(announce=False)
-        self.audio_panel.set_speed(self.settings.speed_percent)
+        self.audio_panel.set_speed(
+            AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+        )
         self._update_overlay_controls()
         self._update_status_pill()
         self._sync_controls()
@@ -265,13 +272,15 @@ class MainWindow(QMainWindow):
         speed_title.setObjectName("fieldLabel")
         self.speed_combo = ChevronComboBox()
         self.speed_combo.setMinimumWidth(150)
+        self.speed_combo.addItem("自动检测（推荐）", AUTO_SPEED)
         for percent in SPEED_OPTIONS:
             text = "1× 原速" if percent == 100 else speed_label(percent)
             self.speed_combo.addItem(text, percent)
-        speed_index = self.speed_combo.findData(self.settings.speed_percent)
+        initial_speed = AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+        speed_index = self.speed_combo.findData(initial_speed)
         self.speed_combo.setCurrentIndex(max(0, speed_index))
         self.speed_combo.setToolTip(
-            "与播放器的播放速度保持一致；倍速时先用 WSOLA 还原语速再识别"
+            "自动检测会按语速判断约 1.5×–3× 的倍速并还原语速；1.25× 等细微差异可手动选择"
         )
         speed_row.addWidget(speed_title)
         speed_row.addStretch(1)
@@ -279,7 +288,7 @@ class MainWindow(QMainWindow):
         b.addLayout(speed_row)
 
         speed_hint = QLabel(
-            "看剧开了几倍就选几倍：WSOLA 先把声音还原到接近常速，再交给 AI，倍速播放不漏字。"
+            "默认自动检测播放倍速：WSOLA 先把声音还原到接近常速，再交给 AI。也可以手动指定，方便按自己的听感校准。"
         )
         speed_hint.setObjectName("hintLabel")
         speed_hint.setWordWrap(True)
@@ -318,6 +327,24 @@ class MainWindow(QMainWindow):
         lang_row.addStretch(1)
         lang_row.addWidget(self.language_combo)
         b.addLayout(lang_row)
+
+        self.hotword_edit = QLineEdit()
+        self.hotword_edit.setObjectName("hotwordEdit")
+        self.hotword_edit.setPlaceholderText("DeepSeek, LiveSub, 项目代号…")
+        self.hotword_edit.setMaxLength(200)
+        self.hotword_edit.setClearButtonEnabled(True)
+        self.hotword_edit.setText("，".join(self.settings.hotwords))
+        self.hotword_edit.setToolTip(
+            "填写人名、品牌、专业术语（逗号或换行分隔，最多 24 个）。"
+            "识别时作为 Whisper 热词偏置，提高专有名词拼写；下一句生效。"
+        )
+        b.addWidget(self.hotword_edit)
+        hot_hint = QLabel(
+            "专有名词 · 热词：逗号分隔，最多 24 个。边看边加，下一句生效。"
+        )
+        hot_hint.setObjectName("hintLabel")
+        hot_hint.setWordWrap(True)
+        b.addWidget(hot_hint)
 
         gpu_row = QHBoxLayout()
         gpu_row.setSpacing(8)
@@ -480,6 +507,7 @@ class MainWindow(QMainWindow):
         e.status_message.connect(self._set_status)
         e.level_changed.connect(self.audio_panel.set_level)
         e.device_ready.connect(self._on_device_ready)
+        e.speed_detected.connect(self._on_speed_detected)
         e.partial_text.connect(self._on_partial_text)
         e.final_text.connect(self._on_final_text)
         e.capture_error.connect(self._on_capture_error)
@@ -503,6 +531,7 @@ class MainWindow(QMainWindow):
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
+        self.hotword_edit.editingFinished.connect(self._on_hotwords_changed)
         self.gpu_toggle.toggled.connect(self._on_gpu_toggled)
         self.model_action_button.clicked.connect(self._on_model_action_clicked)
         self.show_overlay_toggle.toggled.connect(self._on_show_overlay_toggled)
@@ -739,12 +768,26 @@ class MainWindow(QMainWindow):
         if self._recording_busy():
             return
         value = self.speed_combo.currentData()
-        if not isinstance(value, int) or value not in SPEED_OPTIONS:
+        if not isinstance(value, int) or (
+            value != AUTO_SPEED and value not in SPEED_OPTIONS
+        ):
             return
-        self.settings.speed_percent = int(value)
+        self._detected_speed_percent = None
+        if value == AUTO_SPEED:
+            self.settings.speed_auto = True
+        else:
+            self.settings.speed_auto = False
+            self.settings.speed_percent = int(value)
         self._save()
-        self.audio_panel.set_speed(self.settings.speed_percent)
-        if self.settings.speed_percent > 100:
+        self.audio_panel.set_speed(
+            AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+        )
+        if self.settings.speed_auto:
+            self._set_status(
+                "播放倍速已设为自动检测：开始时按语速判断并还原，播完自动生效",
+                "info",
+            )
+        elif self.settings.speed_percent > 100:
             self._set_status(
                 f"播放倍速已设为 {speed_label(self.settings.speed_percent)}，开始配字幕后启用 WSOLA 语速还原",
                 "info",
@@ -833,6 +876,25 @@ class MainWindow(QMainWindow):
         self._save()
         self.engine.set_language(lang)
         self._set_status(f"识别语言已切换为「{LANGUAGE_LABELS[lang]}」", "info")
+
+    def _on_hotwords_changed(self) -> None:
+        terms = parse_hotwords(self.hotword_edit.text())
+        normalized = "，".join(terms)
+        if normalized != self.hotword_edit.text():
+            self.hotword_edit.setText(normalized)
+        if terms == self.settings.hotwords:
+            return
+        self.settings.hotwords = terms
+        self.engine.set_hotwords(terms)
+        self._save()
+        if terms:
+            preview = "、".join(terms[:4]) + ("…" if len(terms) > 4 else "")
+            self._set_status(
+                f"专有名词热词已更新（{len(terms)} 个）：{preview}，下一句识别生效",
+                "info",
+            )
+        else:
+            self._set_status("专有名词热词表已清空", "info")
 
     def _on_gpu_toggled(self, checked: bool) -> None:
         if self._recording_busy():
@@ -1023,6 +1085,10 @@ class MainWindow(QMainWindow):
 
         self._capture_error_text = ""
         self._session_seconds = 0
+        self._detected_speed_percent = None
+        self.audio_panel.set_speed(
+            AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+        )
         self.audio_panel.set_elapsed(0)
         self.audio_panel.waveform.clear()
         self.stage.set_listening()
@@ -1032,7 +1098,7 @@ class MainWindow(QMainWindow):
             device.id,
             device.name,
             self.settings.sensitivity,
-            self.settings.speed_percent,
+            AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent,
         )
         if not ok:
             self.stage.set_idle()
@@ -1079,17 +1145,36 @@ class MainWindow(QMainWindow):
                     self.settings.device_name = device.name
                     self._save()
         self.device_combo.setToolTip(device_name)
-        speed_suffix = (
-            f" · 倍速适配 {speed_label(self.settings.speed_percent)}"
-            if self.settings.speed_percent > 100
-            else ""
-        )
+        if self.settings.speed_auto:
+            if self._detected_speed_percent:
+                speed_suffix = (
+                    f" · 自动倍速适配 {speed_label(self._detected_speed_percent)}"
+                )
+            else:
+                speed_suffix = " · 自动检测播放倍速"
+        elif self.settings.speed_percent > 100:
+            speed_suffix = f" · 倍速适配 {speed_label(self.settings.speed_percent)}"
+        else:
+            speed_suffix = ""
         if warning:
             self._set_status(f"{warning}，已开始配字幕{speed_suffix}", "warn")
         else:
             self._set_status(
                 f"正在配字幕 · 正在聆听「{device_name}」{speed_suffix}", "ok"
             )
+
+    def _on_speed_detected(self, percent: int, confidence: float, syllable_hz: float) -> None:
+        if percent <= 100 or not self._recording_busy():
+            return
+        self._detected_speed_percent = int(percent)
+        self.audio_panel.set_speed(int(percent))
+        self.stage.hint.setText(
+            f"自动检测到约 {speed_label(percent)} 倍速，已还原语速再识别。"
+        )
+        self._set_status(
+            f"自动检测到 {speed_label(percent)} 倍速 · 已启用 WSOLA 语速还原（语速 {syllable_hz:.1f} 音节/秒）",
+            "ok",
+        )
 
     def _on_partial_text(self, _uid: int, text: str, start: float, _end: float) -> None:
         text = text.strip()
@@ -1123,6 +1208,10 @@ class MainWindow(QMainWindow):
     def _on_stopped(self) -> None:
         self._session_timer.stop()
         self._start_after_model = False
+        self._detected_speed_percent = None
+        self.audio_panel.set_speed(
+            AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
+        )
         self.stage.set_idle()
         self.overlay.set_session_active(False)
         self.audio_panel.set_recording(False)

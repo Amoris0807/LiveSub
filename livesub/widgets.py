@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import DATA_DIR, ROOT, speed_label
+from .config import AUTO_SPEED, DATA_DIR, ROOT, speed_label
 from .theme import (
     BG,
     BORDER,
@@ -540,6 +540,9 @@ class AudioPanel(QFrame):
 
     def set_speed(self, percent: int) -> None:
         """Reflect an active playback-speed adaptation in the track label."""
+        if int(percent) == AUTO_SPEED:
+            self.track_tag.setText(f"{self._base_tag}  /  AUTO SPEED")
+            return
         if int(percent) > 100:
             self.track_tag.setText(f"{self._base_tag}  /  ADAPT {speed_label(percent)}")
         else:

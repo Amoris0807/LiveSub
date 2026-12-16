@@ -156,6 +156,21 @@ QComboBox QAbstractItemView::item {{
     padding: 2px 8px;
     border-radius: 5px;
 }}
+QLineEdit#hotwordEdit {{
+    min-height: 34px;
+    padding: 0 10px;
+    color: {TEXT};
+    background-color: {FIELD};
+    border: 1px solid {BORDER};
+    border-radius: 9px;
+    selection-background-color: #315684;
+    selection-color: #FFFFFF;
+    placeholder-text-color: {MUTED_2};
+}}
+QLineEdit#hotwordEdit:focus {{
+    border-color: {BRASS_DARK};
+    background-color: #0B1320;
+}}
 QPushButton {{
     font-size: 12px;
     font-weight: 600;
@@ -348,4 +363,3 @@ def repolish(widget: QWidget) -> None:
         style.unpolish(widget)
         style.polish(widget)
     widget.update()
-

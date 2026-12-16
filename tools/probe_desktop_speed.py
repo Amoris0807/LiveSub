@@ -1,9 +1,9 @@
 """Real-speech check for the desktop WSOLA speed adaptation.
 
-For each playback speed we synthesise speech with edge-tts at that speaking
-rate, feed the raw audio and the WSOLA-normalised audio to the same local
-faster-whisper model, and compare character error rates.  This is a developer
-probe, not part of the running app.
+For each playback speed we synthesise normal 1x speech with edge-tts, compress
+it with WSOLA (so 1.5x/2x/3x are physically exact, not TTS rate presets), then
+feed the fast audio and its WSOLA-normalised version to the same local
+faster-whisper model and compare character error rates.  Developer probe only.
 """
 
 from __future__ import annotations
@@ -41,6 +41,18 @@ SENTENCES = [
 REFERENCE = "".join(SENTENCES)
 
 
+class _Compressor(TimeStretchNormalizer):
+    """WSOLA in the opposite direction: make clean speech faster."""
+
+    MIN_SPEED = 0.25
+    MAX_SPEED = 3.0
+    ENABLE_THRESHOLD = 0.01
+
+    @classmethod
+    def clamp_speed(cls, speed: float) -> float:
+        return max(cls.MIN_SPEED, min(cls.MAX_SPEED, float(speed)))
+
+
 def normalize(text: str) -> str:
     text = to_simplified(text)
     text = unicodedata.normalize("NFKC", text).lower()
@@ -74,6 +86,15 @@ def cer(reference: str, hypothesis: str) -> float:
 async def synth(rate: str, path: Path) -> None:
     communicate = edge_tts.Communicate("".join(SENTENCES), VOICE, rate=rate)
     await communicate.save(str(path))
+
+
+def compress_speed(audio: np.ndarray, factor: float) -> np.ndarray:
+    compressor = _Compressor(1.0 / factor)
+    outputs: list[np.ndarray] = []
+    for start in range(0, int(audio.size), 1003):
+        outputs.append(compressor.process(audio[start : start + 1003]))
+    outputs.append(compressor.flush())
+    return np.concatenate(outputs)
 
 
 def normalize_speed(audio: np.ndarray, speed: float) -> np.ndarray:
@@ -121,11 +142,13 @@ def main() -> None:
     transcriber.load()
     print(f"ASR backend: {transcriber.device_label}", flush=True)
 
+    mp3 = OUT_DIR / "tts_1.0x.mp3"
+    asyncio.run(synth("+0%", mp3))
+    clean = decode_audio(str(mp3), sampling_rate=SAMPLE_RATE).astype(np.float32)
+
     failures = 0
-    for speed, rate in ((1.5, "+50%"), (2.0, "+100%"), (3.0, "+200%")):
-        mp3 = OUT_DIR / f"tts_{speed:.1f}x.mp3"
-        asyncio.run(synth(rate, mp3))
-        raw = decode_audio(str(mp3), sampling_rate=SAMPLE_RATE).astype(np.float32)
+    for speed in (1.5, 2.0, 3.0):
+        raw = compress_speed(clean, speed)
         adapted = normalize_speed(raw, speed)
         expected = int(round(raw.size * speed))
         raw_result = transcriber.transcribe(raw, partial=False)
@@ -137,8 +160,9 @@ def main() -> None:
         raw_stream_error = cer(REFERENCE, "".join(raw_finals))
         fit_stream_error = cer(REFERENCE, "".join(fit_finals))
         print(
-            f"speed={speed:.2f}x raw={raw.size / SAMPLE_RATE:.1f}s "
-            f"adapted={adapted.size / SAMPLE_RATE:.1f}s (expected {expected / SAMPLE_RATE:.1f}s) "
+            f"speed={speed:.2f}x clean={clean.size / SAMPLE_RATE:.1f}s "
+            f"raw={raw.size / SAMPLE_RATE:.1f}s adapted={adapted.size / SAMPLE_RATE:.1f}s "
+            f"(expected {expected / SAMPLE_RATE:.1f}s) "
             f"whisper_CER raw={raw_error:.3f} adapted={adapted_error:.3f}",
             flush=True,
         )
@@ -152,6 +176,9 @@ def main() -> None:
         if adapted.size != expected:
             failures += 1
             print(f"  length mismatch: got {adapted.size}, expected {expected}", flush=True)
+        if abs(adapted.size - clean.size) > clean.size * 0.01:
+            failures += 1
+            print("  adapted audio drifted far from original duration", flush=True)
         if len(fit_finals) <= len(raw_finals):
             failures += 1
             print("  WSOLA did not restore sentence boundaries", flush=True)

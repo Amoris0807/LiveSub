@@ -65,15 +65,16 @@ async def _synth() -> None:
     decoded = decode_audio(str(long_wav), sampling_rate=16000)
     _write_wav(out_dir / "long_dialogue_16k_mono.wav", decoded, rate=16000, channels=1)
 
-    # Sped-up copies for exercising WSOLA playback-speed adaptation end to end.
+    # The TTS engine clamps "+200%" to about 2x, so only generate a 2x copy here.
+    # True 1.5x/2x/3x comparison audio is produced by physically time-compressing
+    # normal speech inside tools/probe_desktop_speed.py.
     joined_text = "".join(LINES)
-    for speed, rate in ((2, "+100%"), (3, "+200%")):
-        fast_mp3 = out_dir / f"long_dialogue_{speed}x.mp3"
-        fast_wav = out_dir / f"long_dialogue_{speed}x.wav"
-        await edge_tts.Communicate(joined_text, VOICE, rate=rate).save(str(fast_mp3))
-        fast_audio = decode_audio(str(fast_mp3), sampling_rate=RATE)
-        _write_wav(fast_wav, fast_audio)
-        print(f"WROTE {fast_wav} ({len(fast_audio) / RATE:.1f}s, {speed}x)", flush=True)
+    fast_mp3 = out_dir / "long_dialogue_2x.mp3"
+    fast_wav = out_dir / "long_dialogue_2x.wav"
+    await edge_tts.Communicate(joined_text, VOICE, rate="+100%").save(str(fast_mp3))
+    fast_audio = decode_audio(str(fast_mp3), sampling_rate=RATE)
+    _write_wav(fast_wav, fast_audio)
+    print(f"WROTE {fast_wav} ({len(fast_audio) / RATE:.1f}s, 2x)", flush=True)
 
 
 if __name__ == "__main__":

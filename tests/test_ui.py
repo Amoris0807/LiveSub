@@ -205,6 +205,38 @@ class OverlayTests(unittest.TestCase):
             overlay.set_positioning(False)
             overlay.close()
 
+    def test_long_caption_uses_two_balanced_lines(self) -> None:
+        overlay = SubtitleOverlay(font_size=34, opacity=70, width_percent=60)
+        try:
+            overlay.set_session_active(True)
+            overlay.set_final("第一句。")
+            self._pump(30)
+            single_line_height = overlay.height()
+
+            long_text = (
+                "这是一段故意写得很长的测试字幕用来检查字幕会不会把画面撑成很多行"
+                "同时保持整句内容完整"
+            )
+            overlay.set_final(long_text, "上一句已经退位。")
+            self._pump(30)
+            # A two-line current sentence owns both KTV lines; the previous
+            # sentence steps aside instead of producing a third line.
+            self.assertFalse(overlay._prev_label.isVisible())
+            self.assertEqual(overlay._label.text().count("\n"), 1)
+            self.assertEqual(len(overlay._label.text().splitlines()), 2)
+            self.assertEqual(
+                overlay._label.text().replace("\n", ""), long_text
+            )
+            self.assertGreater(overlay.height(), single_line_height)
+
+            very_long = "超长字幕" * 120
+            overlay.set_final(very_long, "上一句。")
+            self._pump(30)
+            self.assertEqual(overlay._label.text().count("\n"), 1)
+            self.assertFalse(overlay._prev_label.isVisible())
+        finally:
+            overlay.close()
+
 
 class HistoryPanelTests(unittest.TestCase):
     @classmethod

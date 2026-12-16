@@ -49,6 +49,60 @@ QFrame#subtitleCard {{
 }}
 """
 
+_BREAK_AFTER = set("，。！？、；：,.!?;: ")
+_NO_LINE_START = set("，。！？、；：,.!?;:）)】》」』”’")
+
+
+def _wrap_caption_lines(
+    text: str, metrics: QFontMetrics, max_width: int
+) -> list[str]:
+    """Return one or two balanced display lines that fit ``max_width``.
+
+    KTV-style captions keep a strict two-line budget: a short current sentence
+    sits under the dimmed previous sentence, while a longer sentence takes
+    both lines itself instead of growing the overlay without bound.
+    """
+    text = " ".join(str(text).split())
+    max_width = max(40, int(max_width) - 4)
+    if not text:
+        return [""]
+    if metrics.horizontalAdvance(text) <= max_width:
+        return [text]
+
+    best_fit: Optional[tuple[float, str, str]] = None
+    best_any: Optional[tuple[float, str, str]] = None
+    for i in range(1, len(text)):
+        left = text[:i].rstrip()
+        right = text[i:].lstrip()
+        if not left or not right or right[0] in _NO_LINE_START:
+            continue
+        w_left = metrics.horizontalAdvance(left)
+        w_right = metrics.horizontalAdvance(right)
+        mid_split = (
+            text[i - 1].isascii()
+            and text[i].isascii()
+            and text[i - 1].isalnum()
+            and text[i].isalnum()
+        )
+        boundary_bonus = 0.0 if text[i - 1] in _BREAK_AFTER else 60.0
+        score = max(w_left, w_right) + boundary_bonus + abs(w_left - w_right) * 0.12
+        if mid_split:
+            score += 400.0
+        candidate = (score, left, right)
+        if best_any is None or score < best_any[0]:
+            best_any = candidate
+        if w_left <= max_width and w_right <= max_width:
+            if best_fit is None or score < best_fit[0]:
+                best_fit = candidate
+
+    if best_fit is not None:
+        return [best_fit[1], best_fit[2]]
+    if best_any is not None:
+        _, left, right = best_any
+        return [left, metrics.elidedText(right, Qt.TextElideMode.ElideRight, max_width)]
+    # Single unbreakable glyph run wider than the card: keep it to one line.
+    return [metrics.elidedText(text, Qt.TextElideMode.ElideRight, max_width)]
+
 
 class SubtitleOverlay(QWidget):
     """Borderless, always-on-top, click-through subtitle bar.
@@ -112,7 +166,7 @@ class SubtitleOverlay(QWidget):
 
         self._prev_label = QLabel("", self._card)
         self._prev_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._prev_label.setWordWrap(True)
+        self._prev_label.setWordWrap(False)
         self._prev_label.setTextFormat(Qt.TextFormat.PlainText)
         self._prev_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._prev_label.setFont(self._prev_font)
@@ -124,7 +178,7 @@ class SubtitleOverlay(QWidget):
 
         self._label = QLabel("", self._card)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._label.setWordWrap(True)
+        self._label.setWordWrap(False)
         self._label.setTextFormat(Qt.TextFormat.PlainText)
         self._label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._label.setFont(self._font)
@@ -241,26 +295,40 @@ class SubtitleOverlay(QWidget):
         if previous == text.strip():
             previous = ""
         prev_metrics = QFontMetrics(self._prev_font)
-        natural_w = metrics.horizontalAdvance(text) + 4
-        if previous:
-            natural_w = max(natural_w, prev_metrics.horizontalAdvance(previous) + 4)
-        content_w = max(56, min(max_content_w, natural_w))
-        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
-        needed = metrics.boundingRect(QRect(0, 0, content_w, 10000), flags, text)
-        line_h = metrics.height()
-        content_h = max(line_h, needed.height() + 2)
-        self._label.setFixedSize(content_w, content_h)
-        if previous:
-            prev_needed = prev_metrics.boundingRect(
-                QRect(0, 0, content_w, 10000), flags, previous
+        lines = _wrap_caption_lines(text, metrics, max_content_w)
+        show_previous = bool(previous) and len(lines) == 1
+
+        if show_previous:
+            natural_w = max(
+                metrics.horizontalAdvance(text),
+                prev_metrics.horizontalAdvance(previous),
+            ) + 4
+            content_w = max(56, min(max_content_w, natural_w))
+            # One KTV-style context line + one generous caption line.
+            shown_current = metrics.elidedText(
+                text, Qt.TextElideMode.ElideRight, max(40, content_w - 4)
             )
-            prev_h = max(prev_metrics.height(), prev_needed.height() + 2)
-            self._prev_label.setText(previous)
+            shown_previous = prev_metrics.elidedText(
+                previous, Qt.TextElideMode.ElideRight, max(40, content_w - 4)
+            )
+            self._label.setText(shown_current)
+            line_h = metrics.height() + 2
+            self._label.setFixedSize(content_w, line_h)
+            prev_h = prev_metrics.height() + 2
+            self._prev_label.setText(shown_previous)
             self._prev_label.setFixedSize(content_w, prev_h)
             self._prev_label.show()
             self._layout.setSpacing(4)
-            content_h += 4 + prev_h
+            content_h = line_h + 4 + prev_h
         else:
+            # A long sentence takes both lines, balanced around the middle.
+            display = "\n".join(lines)
+            natural_w = max(metrics.horizontalAdvance(line) for line in lines) + 4
+            content_w = max(56, min(max_content_w, natural_w))
+            self._label.setText(display)
+            line_h = metrics.lineSpacing() if len(lines) > 1 else metrics.height()
+            content_h = max(metrics.height(), line_h * len(lines) + 2)
+            self._label.setFixedSize(content_w, content_h)
             self._prev_label.clear()
             self._prev_label.hide()
             self._layout.setSpacing(0)

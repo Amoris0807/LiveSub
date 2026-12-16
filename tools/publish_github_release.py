@@ -17,23 +17,24 @@ REPO = "Amoris0807/LiveSub"
 API = "https://api.github.com"
 UPLOAD = "https://uploads.github.com"
 
-RELEASE_BODY = """## LiveSub for Windows 1.1.0
+RELEASE_BODY = """## LiveSub for Windows 1.2.0
 
 ### 新增
-- **倍速音频适配 1.25×–3×**：用流式 WSOLA 把倍速视频声音还原到接近 1× 语速并保持音调，再交给 VAD 与识别；时间戳映射回原播放时间。
-  - Vosk 小模型对比：1.5× CER 4.0% → 2.0%，2× 39.6% → 0.0%，3× 39.6% → 4.0%。
-  - 流式 Whisper 分句：2× / 3× 原本 5 句并成 1 条，开启后恢复为 6 / 8 条，适配后 CER 0%–1%。
-- **悬浮窗“上一句字幕”**：参考开源项目 [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) 的多句显示思路，独立实现可关闭的上一句字幕行。
-- 新增开源调研笔记：[docs/open-source-notes.md](https://github.com/Amoris0807/LiveSub/blob/main/docs/open-source-notes.md)。
+- **倍速自动检测（默认）**：从系统声音本身的音节节奏估计约 1.5×–3× 播放倍速，连续两次判断一致后自动用 WSOLA 还原语速；1.25× 保留手动选择。开始后约 7–8 秒生效，状态栏会显示检测结果。
+- **KTV 两行字幕 + 更短切分**：VAD 静音阈值 448→288 ms，最长单句 14→7 秒；长句均衡拆成最多两行，短句显示“上一句 + 当前句”，不再出现十几秒长字幕。
+- **专有名词热词**：AI 引擎卡片可填人名/品牌/缩写，最多 24 个、200 字，持久化保存，最终识别每窗偏置、下一句生效。
+- **方言/语言预设**：新增“中文（中英混合）”“中文（方言口音增强）”，配合粤语、自动、英语、日语、韩语；强方言建议后续换大模型或 SenseVoice/FunASR 专门方案。
+- **真实倍速实测更正**：早期 edge-tts 的“+200%”实际被钳制到约 2×，已改用正常 1× 语音 + WSOLA 物理压缩生成真正 3× 测试音频。Whisper small 流式结果：1.5× CER 1.0%→0.0%（6→8 句），2× 1.0%→0.0%（6→8 句），3× 10.9%→1.0%（2→6 句且恢复短句）。
+- **开源调研**：持续记录了可借鉴项目与 hotwords/方言方案，见 [docs/open-source-notes.md](https://github.com/Amoris0807/LiveSub/blob/main/docs/open-source-notes.md)。
 
 ### 验证
-- 单元测试 31 项通过（含 WSOLA 长度/音高/分块一致性/缓冲上限、上一句字幕、VAD、WASAPI 回环、SRT 导出）。
-- 真实主窗口 + WASAPI loopback + 2× 倍速测试音频端到端通过（6 条字幕、上一句字幕、SRT 导出）。
-- 打包版验证可启动，并在无配置首次启动时以 CPU int8 加载内置 small 模型。
+- 单元测试 38 项通过（自动倍速检测、热词解析、VAD、KTV 两行字幕、WSOLA、配置迁移、回环、SRT 导出）。
+- 真实主窗口 + WASAPI loopback + 2× 倍速测试音频端到端通过：自动检测 2× 后共 7 条短字幕，上一句字幕正确，停止回 idle。
+- 打包版启动检查通过：窗口 v1.2.0、默认“自动检测”播放倍速、热词输入框、内置 small 模型以 CPU int8 加载就绪。
 
 ### 下载
-- `LiveSub-1.1.0-win64.zip`：解压后双击 `LiveSub.exe`，无需安装 Python；内置 `small` 模型；CPU 识别版（不包含 CUDA）。
-- SHA-256：`14436AFEC147C30644A6C8221D209B40849289CFF7FC11C46C386710B2AAB8FF`
+- `LiveSub-1.2.0-win64.zip`：解压后双击 `LiveSub.exe`，无需安装 Python；内置 `small` 模型；CPU 识别版（不包含 CUDA）。
+- SHA-256：`13103CF880E37D3240BC4FE3DDE511D5FAAD9E08C4B2CC0EDE5FA1573518F018`
 
 Android 手机版 1.0.0 及 APK 见仓库 [`mobile/`](https://github.com/Amoris0807/LiveSub/tree/main/mobile)。
 """
@@ -41,8 +42,8 @@ Android 手机版 1.0.0 及 APK 见仓库 [`mobile/`](https://github.com/Amoris0
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tag", default="v1.1.0")
-    parser.add_argument("--name", default="LiveSub for Windows 1.1.0 · 倍速适配")
+    parser.add_argument("--tag", default="v1.2.0")
+    parser.add_argument("--name", default="LiveSub for Windows 1.2.0 · 自动倍速与两行字幕")
     parser.add_argument("--asset", action="append", default=[])
     parser.add_argument("--create", action="store_true")
     args = parser.parse_args()

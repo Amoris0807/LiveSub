@@ -7,9 +7,11 @@ from pathlib import Path
 import numpy as np
 
 from livesub.config import (
+    AUTO_SPEED,
     SPEED_OPTIONS,
     Settings,
     load_settings,
+    parse_hotwords,
     save_settings,
     speed_label,
     speed_to_float,
@@ -23,6 +25,7 @@ from livesub.transcriber import (
     installed_models,
     looks_degenerate,
     model_ready,
+    strip_prompt_echo,
     to_simplified,
 )
 from livesub.vad import StreamingSegmenter
@@ -160,6 +163,7 @@ class SettingsAndTextTests(unittest.TestCase):
             overlay_x=2.5,
             overlay_y=-1.0,
             speed_percent=999,
+            speed_auto=0,  # type: ignore[arg-type]
             prefer_gpu=0,  # type: ignore[arg-type]
         ).sanitized()
         self.assertEqual(settings.sensitivity, 10)
@@ -171,6 +175,7 @@ class SettingsAndTextTests(unittest.TestCase):
         self.assertEqual(settings.overlay_x, 1.0)
         self.assertEqual(settings.overlay_y, 0.0)
         self.assertEqual(settings.speed_percent, 100)
+        self.assertFalse(settings.speed_auto)
         self.assertTrue(settings.overlay_context)
         self.assertFalse(settings.prefer_gpu)
 
@@ -196,13 +201,56 @@ class SettingsAndTextTests(unittest.TestCase):
 
     def test_speed_options_and_labels(self) -> None:
         self.assertEqual(SPEED_OPTIONS, (100, 125, 150, 175, 200, 250, 300))
+        self.assertEqual(AUTO_SPEED, 0)
         for percent in SPEED_OPTIONS:
             self.assertEqual(Settings(speed_percent=percent).sanitized().speed_percent, percent)
         self.assertEqual(speed_label(100), "1×")
         self.assertEqual(speed_label(175), "1.75×")
         self.assertEqual(speed_label(200), "2×")
+        self.assertEqual(speed_label(AUTO_SPEED), "自动")
         self.assertAlmostEqual(speed_to_float(125), 1.25)
         self.assertAlmostEqual(speed_to_float(300), 3.0)
+        self.assertAlmostEqual(speed_to_float(AUTO_SPEED), 1.0)
+
+    def test_old_config_migrates_one_x_to_auto_speed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(
+                '{"speed_percent": 100, "model_key": "small"}', encoding="utf-8"
+            )
+            migrated = load_settings(path)
+            self.assertTrue(migrated.speed_auto)
+            # An explicit legacy fast choice must stay manual instead of being
+            # silently overridden by the new automatic detector.
+            path.write_text(
+                '{"speed_percent": 200, "model_key": "small"}', encoding="utf-8"
+            )
+            manual = load_settings(path)
+            self.assertFalse(manual.speed_auto)
+            self.assertEqual(manual.speed_percent, 200)
+
+    def test_hotword_parsing_and_prompt_echo_guard(self) -> None:
+        self.assertEqual(
+            parse_hotwords("DeepSeek，LiveSub, deepseek；WSOLA\n项目X"),
+            ["DeepSeek", "LiveSub", "WSOLA", "项目X"],
+        )
+        self.assertEqual(parse_hotwords(""), [])
+        many = parse_hotwords(",".join(f"术语{i}" for i in range(40)))
+        self.assertEqual(len(many), 24)
+        long_terms = parse_hotwords(",".join("字" * 40 for _ in range(8)))
+        self.assertLessEqual(sum(len(term) for term in long_terms), 200)
+        self.assertLessEqual(len(long_terms), 5)
+        self.assertEqual(Settings(hotwords=["DeepSeek"]).sanitized().hotwords, ["DeepSeek"])
+        prompt = "以下是带有方言口音的对话，请结合语境准确转写为简体中文。"
+        self.assertEqual(strip_prompt_echo(prompt, prompt, []), "")
+        self.assertEqual(
+            strip_prompt_echo("以下是带有方言口音的对话", prompt, []), ""
+        )
+        self.assertEqual(
+            strip_prompt_echo("正好在电影院门口见面", prompt, ["电影院"]),
+            "正好在电影院门口见面",
+        )
+        self.assertEqual(strip_prompt_echo("DeepSeek, LiveSub", None, ["DeepSeek", "LiveSub"]), "")
 
     def test_sensitivity_mapping(self) -> None:
         self.assertAlmostEqual(sensitivity_to_threshold(5), 0.0045)

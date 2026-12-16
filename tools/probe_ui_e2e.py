@@ -44,6 +44,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wav", default=str(ROOT / "test_audio" / "long_dialogue.wav"))
     parser.add_argument("--speed", type=int, default=100)
+    parser.add_argument("--auto", action="store_true", help="test automatic speed detection")
     parser.add_argument("--expected", type=int, default=6)
     parser.add_argument(
         "--screenshot", default=str(ROOT / "docs" / "screenshot_live.png")
@@ -100,12 +101,18 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
     device = window._selected_device()
     assert device is not None and "H25T7" in device.name
     window.language_combo.setCurrentIndex(window.language_combo.findData("zh"))
-    speed_index = window.speed_combo.findData(options.speed)
+    requested_speed = 0 if options.auto else options.speed
+    speed_index = window.speed_combo.findData(requested_speed)
     if speed_index < 0:
-        raise RuntimeError(f"speed option not found: {options.speed}")
+        raise RuntimeError(f"speed option not found: {requested_speed}")
     window.speed_combo.setCurrentIndex(speed_index)
     QApplication.processEvents()
-    log("endpoint:", device.name, "| speed:", window.settings.speed_percent)
+    log(
+        "endpoint:",
+        device.name,
+        "| speed:",
+        "auto" if options.auto else window.settings.speed_percent,
+    )
 
     # Overlay positioning mode should toggle input transparency cleanly.
     window.position_button.click()
@@ -124,11 +131,31 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
         target=play_wav_to_device, args=(wav, device.name), daemon=True
     )
     thread.start()
-    wait_until(
-        lambda: len(window.history.entries) >= options.expected,
-        60,
-        f"{options.expected} final captions",
-    )
+    if options.auto:
+        wait_until(
+            lambda: window._detected_speed_percent == 200,
+            20,
+            "automatic 2x speed detection",
+        )
+        log("auto-detected speed:", window._detected_speed_percent)
+        assert "ADAPT 2×" in window.audio_panel.track_tag.text()
+        assert "自动检测到 2×" in window.status_text.toolTip()
+        deadline = time.monotonic() + 30
+        while thread.is_alive() and time.monotonic() < deadline:
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 80)
+            time.sleep(0.03)
+        # Let the last utterance flush while still listening.
+        deadline = time.monotonic() + 2.4
+        while time.monotonic() < deadline:
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 80)
+            time.sleep(0.03)
+        QApplication.processEvents()
+    else:
+        wait_until(
+            lambda: len(window.history.entries) >= options.expected,
+            60,
+            f"{options.expected} final captions",
+        )
     QApplication.processEvents()
     log("captions:", len(window.history.entries))
     for entry in window.history.entries:
@@ -136,13 +163,23 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
 
     last_text = window.history.entries[-1][2]
     assert window.overlay.isVisible(), "overlay should be visible while recording"
-    assert window.overlay._label.text() == last_text, "overlay should show the latest final"
-    if window.settings.overlay_context and len(window.history.entries) >= 2:
+    assert (
+        window.overlay._label.text().replace("\n", "") == last_text
+    ), "overlay should show the latest final"
+    if (
+        window.settings.overlay_context
+        and len(window.history.entries) >= 2
+        and "\n" not in window.overlay._label.text()
+    ):
         previous_text = window.history.entries[-2][2]
         assert window.overlay._prev_label.text() == previous_text, "previous line not shown"
         assert window.overlay._prev_label.isVisible(), "previous line label hidden"
         log("overlay previous line:", previous_text)
-    if options.speed > 100:
+    if options.auto:
+        assert "ADAPT 2×" in window.audio_panel.track_tag.text(), "auto speed tag not updated"
+        joined = " ".join(entry[2] for entry in window.history.entries)
+        assert "电影院" in joined and "配乐" in joined and "感谢观看" in joined
+    elif options.speed > 100:
         assert "ADAPT" in window.audio_panel.track_tag.text(), "speed tag not updated"
         assert "倍速适配" in window.status_text.toolTip()
     assert "停止" in window.audio_panel.start_button.text()
@@ -152,12 +189,14 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
     wait_until(lambda: window._state == "idle", 15, "idle after stop")
     log("stopped; status:", window.status_text.toolTip())
     assert not window.overlay.isVisible(), "overlay should hide after the session ends"
-    assert len(window.history.entries) == options.expected
-
-    srt_path = ROOT / "docs" / "sample_output.srt"
-    window.history.export_to(srt_path)
-    assert srt_path.exists() and srt_path.stat().st_size > 100
-    log("SRT exported:", srt_path.stat().st_size, "bytes")
+    if options.auto:
+        assert len(window.history.entries) >= max(3, options.expected - 2)
+    else:
+        assert len(window.history.entries) == options.expected
+        srt_path = ROOT / "docs" / "sample_output.srt"
+        window.history.export_to(srt_path)
+        assert srt_path.exists() and srt_path.stat().st_size > 100
+        log("SRT exported:", srt_path.stat().st_size, "bytes")
 
     thread.join(timeout=2)
     log("OK")

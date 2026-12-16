@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +12,14 @@ from .catalog import LANGUAGE_LABELS, MODEL_SPECS
 
 APP_NAME = "LiveSub"
 APP_TITLE = "LiveSub · AI 视频字幕"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # Playback speeds offered by the UI.  Values are percentages so they survive
-# JSON round-trips without floating point surprises.
+# JSON round-trips without floating point surprises.  AUTO_SPEED (0) asks the
+# engine to estimate the video's playback speed from the speech rhythm.
 SPEED_OPTIONS: tuple[int, ...] = (100, 125, 150, 175, 200, 250, 300)
+AUTO_SPEED = 0
+SPEED_CHOICES: tuple[int, ...] = (AUTO_SPEED,) + SPEED_OPTIONS
 
 if getattr(sys, "frozen", False):
     # PyInstaller bundle: keep models, settings and logs next to LiveSub.exe
@@ -36,11 +40,13 @@ class Settings:
     device_name: str = ""
     sensitivity: int = 5
     speed_percent: int = 100
+    speed_auto: bool = True
 
     # Recognition
     model_key: str = "small"
     language: str = "auto"
     prefer_gpu: bool = True
+    hotwords: list[str] = field(default_factory=list)
 
     # Overlay
     font_size: int = 38
@@ -62,12 +68,14 @@ class Settings:
         except (TypeError, ValueError):
             speed = 100
         data["speed_percent"] = speed if speed in SPEED_OPTIONS else 100
+        data["speed_auto"] = bool(data.get("speed_auto", True))
 
         if data.get("model_key") not in MODEL_SPECS:
             data["model_key"] = "small"
         if data.get("language") not in LANGUAGE_LABELS:
             data["language"] = "auto"
         data["prefer_gpu"] = bool(data.get("prefer_gpu", True))
+        data["hotwords"] = parse_hotwords(data.get("hotwords"))
 
         data["font_size"] = _clamp_int(data.get("font_size"), 20, 84, 38)
         data["opacity"] = _clamp_int(data.get("opacity"), 25, 95, 74)
@@ -94,6 +102,37 @@ def _clamp_float(value: Any, low: float, high: float, default: float) -> float:
         return default
 
 
+def parse_hotwords(raw: Any) -> list[str]:
+    """Normalise a user's proper-noun list for Whisper hotword biasing.
+
+    Terms may be separated by commas, semicolons or newlines.  The prompt
+    budget is finite, so the list is trimmed to 24 names / 200 characters.
+    """
+    if raw is None:
+        parts: list[str] = []
+    elif isinstance(raw, (list, tuple)):
+        parts = [str(item) for item in raw]
+    else:
+        parts = re.split(r"[,，;；\n\r]+", str(raw))
+    terms: list[str] = []
+    seen: set[str] = set()
+    total = 0
+    for part in parts:
+        term = re.sub(r"\s+", " ", part.strip())
+        if not term:
+            continue
+        term = term[:40]
+        key = term.casefold()
+        if key in seen:
+            continue
+        if len(terms) >= 24 or total + len(term) > 200:
+            break
+        seen.add(key)
+        terms.append(term)
+        total += len(term)
+    return terms
+
+
 def load_settings(path: Path | None = None) -> Settings:
     path = path or CONFIG_PATH
     try:
@@ -101,6 +140,11 @@ def load_settings(path: Path | None = None) -> Settings:
         if not isinstance(raw, dict):
             return Settings()
         allowed = {f.name for f in fields(Settings)}
+        # Configs written before automatic speed detection existed treated the
+        # stored speed as manual.  Keep an explicit non-1x choice, but let the
+        # default 1x migrate to the new automatic mode.
+        if "speed_auto" not in raw:
+            raw["speed_auto"] = int(raw.get("speed_percent", 100) or 100) == 100
         return Settings(**{k: v for k, v in raw.items() if k in allowed}).sanitized()
     except (OSError, ValueError, TypeError):
         return Settings()
@@ -136,10 +180,14 @@ def sensitivity_to_speech_threshold(sensitivity: int) -> float:
 
 def speed_label(percent: int) -> str:
     """Human friendly label for a playback speed percentage."""
+    if int(percent) <= 0:
+        return "自动"
     value = max(100, int(percent)) / 100.0
     text = f"{value:.2f}".rstrip("0").rstrip(".")
     return f"{text}×"
 
 
 def speed_to_float(percent: int) -> float:
+    if int(percent) <= 0:
+        return 1.0
     return max(100, min(300, int(percent))) / 100.0

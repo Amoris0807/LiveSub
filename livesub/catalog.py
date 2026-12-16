@@ -64,6 +64,8 @@ MODEL_ORDER = ("base", "small", "medium", "large-v3-turbo")
 LANGUAGES: tuple[tuple[str, str], ...] = (
     ("auto", "自动识别"),
     ("zh", "中文（普通话）"),
+    ("zh_mix", "中文（中英混合）"),
+    ("zh_dialect", "中文（方言口音增强）"),
     ("en", "English"),
     ("ja", "日本語"),
     ("ko", "한국어"),
@@ -73,7 +75,16 @@ LANGUAGES: tuple[tuple[str, str], ...] = (
 LANGUAGE_LABELS = dict(LANGUAGES)
 
 ZH_PROMPT = "以下是视频中的人物对话，请使用简体中文转写，并加上标点符号。"
+MIXED_PROMPT = "以下是中英混合对话，保留英文单词与缩写，请转写为简体中文。"
+DIALECT_PROMPT = "以下是带有方言口音的对话，请结合语境准确转写为简体中文。"
+CANTONESE_PROMPT = "以下是粤语对话，请保留粤语口语用字转写。"
+
+LANGUAGE_PROMPTS = {
+    "zh_mix": MIXED_PROMPT,
+    "zh_dialect": DIALECT_PROMPT,
+    "yue": CANTONESE_PROMPT,
+}
 
 
 def language_prompt(language: str) -> str | None:
-    return ZH_PROMPT if language == "zh" else None
+    return LANGUAGE_PROMPTS.get(language)
