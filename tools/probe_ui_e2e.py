@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 import threading
 import time
@@ -40,6 +41,14 @@ def wait_until(predicate, timeout: float, label: str) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--wav", default=str(ROOT / "test_audio" / "long_dialogue.wav"))
+    parser.add_argument("--speed", type=int, default=100)
+    parser.add_argument("--expected", type=int, default=6)
+    parser.add_argument(
+        "--screenshot", default=str(ROOT / "docs" / "screenshot_live.png")
+    )
+    options = parser.parse_args()
     started = time.monotonic()
 
     def log(*parts) -> None:
@@ -59,7 +68,7 @@ def main() -> int:
     window = MainWindow(auto_init=True)
     window.show()
     try:
-        return _run_session(window, log, started)
+        return _run_session(window, log, started, options)
     finally:
         if window.engine.state in ("starting", "listening"):
             window.engine.stop_listening()
@@ -71,7 +80,7 @@ def main() -> int:
         QApplication.processEvents()
 
 
-def _run_session(window: MainWindow, log, started: float) -> int:
+def _run_session(window: MainWindow, log, started: float, options) -> int:
     wait_until(lambda: window._model_phase == "ready", 90, "model ready")
     log("model ready:", window._loaded_device, "| status:", window.status_text.toolTip())
 
@@ -91,8 +100,12 @@ def _run_session(window: MainWindow, log, started: float) -> int:
     device = window._selected_device()
     assert device is not None and "H25T7" in device.name
     window.language_combo.setCurrentIndex(window.language_combo.findData("zh"))
+    speed_index = window.speed_combo.findData(options.speed)
+    if speed_index < 0:
+        raise RuntimeError(f"speed option not found: {options.speed}")
+    window.speed_combo.setCurrentIndex(speed_index)
     QApplication.processEvents()
-    log("endpoint:", device.name)
+    log("endpoint:", device.name, "| speed:", window.settings.speed_percent)
 
     # Overlay positioning mode should toggle input transparency cleanly.
     window.position_button.click()
@@ -106,12 +119,17 @@ def _run_session(window: MainWindow, log, started: float) -> int:
     wait_until(lambda: window._state == "listening", 8, "listening state")
     log("listening started, button:", window.audio_panel.start_button.text())
 
-    wav = ROOT / "test_audio" / "long_dialogue.wav"
+    wav = Path(options.wav)
     thread = threading.Thread(
         target=play_wav_to_device, args=(wav, device.name), daemon=True
     )
     thread.start()
-    wait_until(lambda: len(window.history.entries) >= 6, 50, "six final captions")
+    wait_until(
+        lambda: len(window.history.entries) >= options.expected,
+        60,
+        f"{options.expected} final captions",
+    )
+    QApplication.processEvents()
     log("captions:", len(window.history.entries))
     for entry in window.history.entries:
         log("  >", entry[2])
@@ -119,14 +137,22 @@ def _run_session(window: MainWindow, log, started: float) -> int:
     last_text = window.history.entries[-1][2]
     assert window.overlay.isVisible(), "overlay should be visible while recording"
     assert window.overlay._label.text() == last_text, "overlay should show the latest final"
+    if window.settings.overlay_context and len(window.history.entries) >= 2:
+        previous_text = window.history.entries[-2][2]
+        assert window.overlay._prev_label.text() == previous_text, "previous line not shown"
+        assert window.overlay._prev_label.isVisible(), "previous line label hidden"
+        log("overlay previous line:", previous_text)
+    if options.speed > 100:
+        assert "ADAPT" in window.audio_panel.track_tag.text(), "speed tag not updated"
+        assert "倍速适配" in window.status_text.toolTip()
     assert "停止" in window.audio_panel.start_button.text()
-    window.grab().save(str(ROOT / "docs" / "screenshot_live.png"))
+    window.grab().save(str(options.screenshot))
 
     window.audio_panel.start_button.click()
     wait_until(lambda: window._state == "idle", 15, "idle after stop")
     log("stopped; status:", window.status_text.toolTip())
     assert not window.overlay.isVisible(), "overlay should hide after the session ends"
-    assert len(window.history.entries) == 6
+    assert len(window.history.entries) == options.expected
 
     srt_path = ROOT / "docs" / "sample_output.srt"
     window.history.export_to(srt_path)

@@ -16,7 +16,13 @@ from .audio_capture import (
     open_loopback,
 )
 from .catalog import MODEL_SPECS
-from .config import sensitivity_to_speech_threshold, sensitivity_to_threshold
+from .config import (
+    SPEED_OPTIONS,
+    sensitivity_to_speech_threshold,
+    sensitivity_to_threshold,
+    speed_to_float,
+)
+from .timescale import TimeStretchNormalizer
 from .transcriber import (
     DownloadCancelled,
     ModelDownloadProgress,
@@ -49,6 +55,7 @@ class CaptureThread(QThread):
         sensitivity: int,
         asr_queue: "queue.Queue[Optional[tuple]]",
         stop_event: threading.Event,
+        speed_percent: int = 100,
     ) -> None:
         super().__init__()
         self.device_id = device_id
@@ -56,22 +63,25 @@ class CaptureThread(QThread):
         self.sensitivity = sensitivity
         self.asr_queue = asr_queue
         self.stop_event = stop_event
+        self.speed_percent = speed_percent if speed_percent in SPEED_OPTIONS else 100
 
-    def _dispatch(self, events) -> None:
+    def _dispatch(self, events, time_scale: float = 1.0) -> None:
         for event in events:
             if event.kind == "start":
                 continue
+            start = event.start * time_scale
+            end = event.end * time_scale
             if event.kind == "partial":
                 # Never let stale partials pile up behind slow inference.
                 if self.asr_queue.qsize() < 10:
                     try:
                         self.asr_queue.put_nowait(
-                            ("partial", event.uid, event.audio, event.start, event.end, event.rev)
+                            ("partial", event.uid, event.audio, start, end, event.rev)
                         )
                     except queue.Full:
                         pass
             elif event.kind == "final":
-                job = ("final", event.uid, event.audio, event.start, event.end, event.rev)
+                job = ("final", event.uid, event.audio, start, end, event.rev)
                 try:
                     self.asr_queue.put(job, timeout=3.0)
                 except queue.Full:
@@ -91,6 +101,9 @@ class CaptureThread(QThread):
             speech_detector = SileroSpeechDetector()
         except Exception as exc:  # fall back to the energy gate
             logger.info("Silero VAD unavailable, using energy gate: %s", exc)
+        speed = speed_to_float(self.speed_percent)
+        normalizer = TimeStretchNormalizer(speed) if speed > 1.02 else None
+        time_scale = 1.0 / speed if normalizer is not None else 1.0
         pending = np.zeros(0, dtype=np.float32)
         try:
             with open_loopback(
@@ -110,6 +123,10 @@ class CaptureThread(QThread):
                     # Perceptual-ish scaling for the waveform meter.
                     self.level.emit(min(1.0, (rms / 0.12) ** 0.55))
 
+                    if normalizer is not None:
+                        mono = normalizer.process(mono)
+                    if mono.size == 0:
+                        continue
                     pending = np.concatenate((pending, mono)) if pending.size else mono
                     while pending.size >= FRAME_SAMPLES:
                         frame = pending[:FRAME_SAMPLES]
@@ -117,14 +134,33 @@ class CaptureThread(QThread):
                         if self.stop_event.is_set():
                             break
                         prob = speech_detector(frame) if speech_detector is not None else None
-                        self._dispatch(segmenter.feed(frame, speech_prob=prob))
+                        self._dispatch(
+                            segmenter.feed(frame, speech_prob=prob), time_scale
+                        )
 
+                # Flush the time-stretcher first, then the VAD, so the tail of
+                # a sped-up sentence still reaches the recogniser.
+                if normalizer is not None:
+                    flushed = normalizer.flush()
+                    if flushed.size:
+                        pending = (
+                            np.concatenate((pending, flushed)) if pending.size else flushed
+                        )
+                while pending.size >= FRAME_SAMPLES:
+                    frame = pending[:FRAME_SAMPLES]
+                    pending = pending[FRAME_SAMPLES:]
+                    prob = speech_detector(frame) if speech_detector is not None else None
+                    self._dispatch(
+                        segmenter.feed(frame, speech_prob=prob), time_scale
+                    )
                 # Flush whatever is buffered when the user stops.
                 if pending.size:
                     padded = np.zeros(FRAME_SAMPLES, dtype=np.float32)
                     padded[: min(pending.size, FRAME_SAMPLES)] = pending[:FRAME_SAMPLES]
-                    self._dispatch(segmenter.feed(padded, speech_prob=0.0))
-                self._dispatch(segmenter.flush())
+                    self._dispatch(
+                        segmenter.feed(padded, speech_prob=0.0), time_scale
+                    )
+                self._dispatch(segmenter.flush(), time_scale)
         except AudioDeviceError as exc:
             self.capture_failed.emit(str(exc))
         except Exception as exc:  # device unplugged, driver failure, ...
@@ -417,7 +453,13 @@ class RecognitionEngine(QObject):
         self.transcriber.language = language
 
     # ---------------------------------------------------------------- capture
-    def start_listening(self, device_id: str, device_name: str, sensitivity: int) -> bool:
+    def start_listening(
+        self,
+        device_id: str,
+        device_name: str,
+        sensitivity: int,
+        speed_percent: int = 100,
+    ) -> bool:
         if self._state in ("starting", "listening", "stopping"):
             return False
         if not self.transcriber.loaded or self._loaded_key != self._selected_model_key:
@@ -436,7 +478,12 @@ class RecognitionEngine(QObject):
         self._stop_asr = threading.Event()
 
         self._capture_thread = CaptureThread(
-            device_id, device_name, sensitivity, self._asr_queue, self._stop_capture
+            device_id,
+            device_name,
+            sensitivity,
+            self._asr_queue,
+            self._stop_capture,
+            speed_percent,
         )
         self._asr_thread = ASRThread(
             self.transcriber, self._asr_queue, self._stop_asr

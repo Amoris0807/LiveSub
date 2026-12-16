@@ -8,6 +8,12 @@ import time
 import zipfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from livesub.config import APP_VERSION
+
 
 def build_zip(dist_dir: Path, zip_path: Path) -> None:
     if zip_path.exists():
@@ -39,6 +45,6 @@ if __name__ == "__main__":
     output = (
         Path(sys.argv[2])
         if len(sys.argv) > 2
-        else root / "dist" / "LiveSub-1.0.0-win64.zip"
+        else root / "dist" / f"LiveSub-{APP_VERSION}-win64.zip"
     )
     build_zip(dist, output)

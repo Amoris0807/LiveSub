@@ -65,6 +65,16 @@ async def _synth() -> None:
     decoded = decode_audio(str(long_wav), sampling_rate=16000)
     _write_wav(out_dir / "long_dialogue_16k_mono.wav", decoded, rate=16000, channels=1)
 
+    # Sped-up copies for exercising WSOLA playback-speed adaptation end to end.
+    joined_text = "".join(LINES)
+    for speed, rate in ((2, "+100%"), (3, "+200%")):
+        fast_mp3 = out_dir / f"long_dialogue_{speed}x.mp3"
+        fast_wav = out_dir / f"long_dialogue_{speed}x.wav"
+        await edge_tts.Communicate(joined_text, VOICE, rate=rate).save(str(fast_mp3))
+        fast_audio = decode_audio(str(fast_mp3), sampling_rate=RATE)
+        _write_wav(fast_wav, fast_audio)
+        print(f"WROTE {fast_wav} ({len(fast_audio) / RATE:.1f}s, {speed}x)", flush=True)
+
 
 if __name__ == "__main__":
     asyncio.run(_synth())

@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import DATA_DIR, ROOT
+from .config import DATA_DIR, ROOT, speed_label
 from .theme import (
     BG,
     BORDER,
@@ -489,6 +489,7 @@ class AudioPanel(QFrame):
         title.setObjectName("cardTitle")
         self.track_tag = QLabel("SYSTEM AUDIO  /  16 kHz")
         self.track_tag.setObjectName("trackTag")
+        self._base_tag = "SYSTEM AUDIO  /  16 kHz"
         self.elapsed_label = QLabel("00:00")
         self.elapsed_label.setObjectName("timeCode")
         header.addWidget(title)
@@ -536,6 +537,13 @@ class AudioPanel(QFrame):
 
     def set_level(self, level: float) -> None:
         self.waveform.push_level(level)
+
+    def set_speed(self, percent: int) -> None:
+        """Reflect an active playback-speed adaptation in the track label."""
+        if int(percent) > 100:
+            self.track_tag.setText(f"{self._base_tag}  /  ADAPT {speed_label(percent)}")
+        else:
+            self.track_tag.setText(self._base_tag)
 
 
 def srt_timestamp(seconds: float) -> str:

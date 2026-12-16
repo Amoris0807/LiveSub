@@ -158,6 +158,53 @@ class OverlayTests(unittest.TestCase):
         finally:
             overlay.close()
 
+    def test_previous_line_context_can_be_toggled(self) -> None:
+        overlay = SubtitleOverlay(font_size=30, opacity=70, width_percent=70)
+        try:
+            overlay.set_session_active(True)
+            overlay.set_final("第一句字幕。")
+            self._pump(30)
+            self.assertFalse(overlay._prev_label.isVisible())
+            height_without_context = overlay.height()
+
+            overlay.set_final("第二句字幕。", "第一句字幕。")
+            self._pump(30)
+            self.assertEqual(overlay._label.text(), "第二句字幕。")
+            self.assertEqual(overlay._prev_label.text(), "第一句字幕。")
+            self.assertTrue(overlay._prev_label.isVisible())
+            self.assertGreater(overlay.height(), height_without_context)
+
+            overlay.set_context_enabled(False)
+            self._pump(30)
+            self.assertFalse(overlay._prev_label.isVisible())
+            self.assertEqual(overlay.height(), height_without_context)
+
+            overlay.set_context_enabled(True)
+            self._pump(30)
+            self.assertTrue(overlay._prev_label.isVisible())
+            self.assertEqual(overlay._prev_label.text(), "第一句字幕。")
+
+            overlay.set_partial("下一句")
+            self._pump(30)
+            self.assertEqual(overlay._label.text(), "下一句…")
+            self.assertEqual(overlay._prev_label.text(), "第一句字幕。")
+
+            overlay.set_positioning(True)
+            self._pump(20)
+            self.assertFalse(overlay._prev_label.isVisible())
+            overlay.set_positioning(False)
+            self._pump(20)
+            overlay.set_final("第三句字幕。", "第三句字幕。")
+            self._pump(20)
+            self.assertFalse(overlay._prev_label.isVisible())
+
+            overlay.set_session_active(False)
+            self._pump(20)
+            self.assertEqual(overlay._prev_label.text(), "")
+        finally:
+            overlay.set_positioning(False)
+            overlay.close()
+
 
 class HistoryPanelTests(unittest.TestCase):
     @classmethod

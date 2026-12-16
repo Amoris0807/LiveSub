@@ -96,6 +96,9 @@ class SubtitleOverlay(QWidget):
         self._font = QFont("Microsoft YaHei UI")
         self._font.setPixelSize(self._font_size)
         self._font.setWeight(QFont.Weight.DemiBold)
+        self._prev_font = QFont("Microsoft YaHei UI")
+        self._prev_font.setWeight(QFont.Weight.Medium)
+        self._set_fonts()
 
         self._card = QFrame(self)
         self._card.setObjectName("subtitleCard")
@@ -105,6 +108,19 @@ class SubtitleOverlay(QWidget):
             self.PAD_X + 1, self.PAD_Y + 1, self.PAD_X + 1, self.PAD_Y + 1
         )
         layout.setSpacing(0)
+        self._layout = layout
+
+        self._prev_label = QLabel("", self._card)
+        self._prev_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._prev_label.setWordWrap(True)
+        self._prev_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._prev_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._prev_label.setFont(self._prev_font)
+        self._prev_label.setStyleSheet(
+            "color: rgba(170, 188, 211, 205); background: transparent; border: none;"
+        )
+        self._prev_label.hide()
+        layout.addWidget(self._prev_label)
 
         self._label = QLabel("", self._card)
         self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -120,6 +136,8 @@ class SubtitleOverlay(QWidget):
         root.addWidget(self._card)
 
         self._text = ""
+        self._previous_text = ""
+        self._show_context = True
         self._color = "#F8F5EE"
         self._placeholder = False
         self._session_active = False
@@ -172,13 +190,24 @@ class SubtitleOverlay(QWidget):
         return self._screen.geometry()
 
     # ------------------------------------------------------------------ styling
+    def _set_fonts(self) -> None:
+        self._font.setPixelSize(self._font_size)
+        self._prev_font.setPixelSize(max(14, min(52, int(round(self._font_size * 0.58)))))
+
     def apply_style(self, font_size: int, opacity: int, width_percent: int) -> None:
         self._font_size = max(20, min(84, int(font_size)))
         self._opacity = max(25, min(95, int(opacity)))
         self._width_percent = max(35, min(98, int(width_percent)))
-        self._font.setPixelSize(self._font_size)
+        self._set_fonts()
         self._label.setFont(self._font)
+        self._prev_label.setFont(self._prev_font)
         self._update_card_style()
+        if self._text:
+            self._reflow()
+
+    def set_context_enabled(self, enabled: bool) -> None:
+        """Show or hide the previous final sentence above the live caption."""
+        self._show_context = bool(enabled)
         if self._text:
             self._reflow()
 
@@ -208,13 +237,33 @@ class SubtitleOverlay(QWidget):
         geo = self._geometry_rect()
         metrics = QFontMetrics(self._font)
         max_content_w = max(120, int(geo.width() * self._width_percent / 100.0) - 2 * (self.PAD_X + 1))
+        previous = self._previous_text.strip() if self._show_context else ""
+        if previous == text.strip():
+            previous = ""
+        prev_metrics = QFontMetrics(self._prev_font)
         natural_w = metrics.horizontalAdvance(text) + 4
+        if previous:
+            natural_w = max(natural_w, prev_metrics.horizontalAdvance(previous) + 4)
         content_w = max(56, min(max_content_w, natural_w))
         flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
         needed = metrics.boundingRect(QRect(0, 0, content_w, 10000), flags, text)
         line_h = metrics.height()
         content_h = max(line_h, needed.height() + 2)
         self._label.setFixedSize(content_w, content_h)
+        if previous:
+            prev_needed = prev_metrics.boundingRect(
+                QRect(0, 0, content_w, 10000), flags, previous
+            )
+            prev_h = max(prev_metrics.height(), prev_needed.height() + 2)
+            self._prev_label.setText(previous)
+            self._prev_label.setFixedSize(content_w, prev_h)
+            self._prev_label.show()
+            self._layout.setSpacing(4)
+            content_h += 4 + prev_h
+        else:
+            self._prev_label.clear()
+            self._prev_label.hide()
+            self._layout.setSpacing(0)
 
         card_w = content_w + 2 * (self.PAD_X + 1)
         card_h = content_h + 2 * (self.PAD_Y + 1)
@@ -254,9 +303,12 @@ class SubtitleOverlay(QWidget):
                 text += "…"
             self._display_caption(text, "#D5DCE8", keep_timer=True)
 
-    def set_final(self, text: str) -> None:
+    def set_final(self, text: str, previous: str = "") -> None:
+        """Show a final caption; ``previous`` is an optional context line."""
         text = text.strip()
+        previous = previous.strip()
         if text:
+            self._previous_text = previous if previous != text else ""
             self._display_caption(text, "#FBF8F1", keep_timer=True)
 
     def set_session_active(self, active: bool) -> None:
@@ -278,7 +330,11 @@ class SubtitleOverlay(QWidget):
 
     def _clear_caption(self) -> None:
         self._text = ""
+        self._previous_text = ""
         self._label.clear()
+        self._prev_label.clear()
+        self._prev_label.hide()
+        self._layout.setSpacing(0)
         self._hide_timer.stop()
         if not self._positioning:
             self.hide()
@@ -359,6 +415,7 @@ class SubtitleOverlay(QWidget):
         self._hide_timer.stop()
         if active:
             self._text = "拖动到视频字幕的位置，松开即可保存"
+            self._previous_text = ""
             self._color = "#FFD166"
             self._label.setText(self._text)
             self._set_text_style()
@@ -374,6 +431,7 @@ class SubtitleOverlay(QWidget):
             self.unsetCursor()
             self._update_card_style()
             self._text = ""
+            self._previous_text = ""
             self._label.clear()
             if self._visible_enabled and self._session_active:
                 # Wait for the next caption rather than showing a stale line.

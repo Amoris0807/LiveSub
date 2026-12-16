@@ -25,9 +25,11 @@ from .catalog import LANGUAGE_LABELS, LANGUAGES, MODEL_ORDER, MODEL_SPECS
 from .config import (
     APP_TITLE,
     APP_VERSION,
+    SPEED_OPTIONS,
     Settings,
     load_settings,
     save_settings,
+    speed_label,
 )
 from .engine import RecognitionEngine
 from .overlay import SubtitleOverlay
@@ -117,6 +119,7 @@ class MainWindow(QMainWindow):
         self._connect_ui()
         self._load_screens()
         self._load_devices(announce=False)
+        self.audio_panel.set_speed(self.settings.speed_percent)
         self._update_overlay_controls()
         self._update_status_pill()
         self._sync_controls()
@@ -139,6 +142,7 @@ class MainWindow(QMainWindow):
         self.overlay.anchor_changed.connect(self._on_overlay_anchor_changed)
         self.overlay.positioning_changed.connect(self._on_overlay_positioning_changed)
         self.overlay.set_overlay_enabled(s.show_overlay)
+        self.overlay.set_context_enabled(s.overlay_context)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -254,6 +258,32 @@ class MainWindow(QMainWindow):
         hint2.setObjectName("hintLabel")
         hint2.setWordWrap(True)
         b.addWidget(hint2)
+
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(8)
+        speed_title = QLabel("播放倍速")
+        speed_title.setObjectName("fieldLabel")
+        self.speed_combo = ChevronComboBox()
+        self.speed_combo.setMinimumWidth(150)
+        for percent in SPEED_OPTIONS:
+            text = "1× 原速" if percent == 100 else speed_label(percent)
+            self.speed_combo.addItem(text, percent)
+        speed_index = self.speed_combo.findData(self.settings.speed_percent)
+        self.speed_combo.setCurrentIndex(max(0, speed_index))
+        self.speed_combo.setToolTip(
+            "与播放器的播放速度保持一致；倍速时先用 WSOLA 还原语速再识别"
+        )
+        speed_row.addWidget(speed_title)
+        speed_row.addStretch(1)
+        speed_row.addWidget(self.speed_combo)
+        b.addLayout(speed_row)
+
+        speed_hint = QLabel(
+            "看剧开了几倍就选几倍：WSOLA 先把声音还原到接近常速，再交给 AI，倍速播放不漏字。"
+        )
+        speed_hint.setObjectName("hintLabel")
+        speed_hint.setWordWrap(True)
+        b.addWidget(speed_hint)
         return card
 
     def _build_engine_card(self) -> PanelCard:
@@ -379,6 +409,24 @@ class MainWindow(QMainWindow):
         show_row.addWidget(self.show_overlay_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
         b.addLayout(show_row)
 
+        context_row = QHBoxLayout()
+        context_col = QVBoxLayout()
+        context_col.setSpacing(1)
+        context_title = QLabel("显示上一句字幕")
+        context_title.setObjectName("fieldLabel")
+        context_hint = QLabel("多一句上下文，长对话读起来更连贯")
+        context_hint.setObjectName("hintLabel")
+        context_col.addWidget(context_title)
+        context_col.addWidget(context_hint)
+        self.overlay_context_toggle = ToggleSwitch()
+        self.overlay_context_toggle.set_checked_silent(self.settings.overlay_context)
+        context_row.addLayout(context_col)
+        context_row.addStretch(1)
+        context_row.addWidget(
+            self.overlay_context_toggle, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+        b.addLayout(context_row)
+
         screen_label = QLabel("字幕显示屏幕")
         screen_label.setObjectName("fieldLabel")
         b.addWidget(screen_label)
@@ -452,11 +500,13 @@ class MainWindow(QMainWindow):
         self.refresh_devices_button.clicked.connect(self._on_refresh_devices_clicked)
         self.device_combo.currentIndexChanged.connect(self._on_device_changed)
         self.sensitivity_slider.valueChanged.connect(self._on_sensitivity_changed)
+        self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         self.model_combo.currentIndexChanged.connect(self._on_model_combo_changed)
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         self.gpu_toggle.toggled.connect(self._on_gpu_toggled)
         self.model_action_button.clicked.connect(self._on_model_action_clicked)
         self.show_overlay_toggle.toggled.connect(self._on_show_overlay_toggled)
+        self.overlay_context_toggle.toggled.connect(self._on_overlay_context_toggled)
         self.position_button.clicked.connect(self._toggle_positioning)
         self.screen_combo.currentIndexChanged.connect(self._on_screen_changed)
         self.font_slider.valueChanged.connect(self._on_style_control_changed)
@@ -508,6 +558,7 @@ class MainWindow(QMainWindow):
         self.device_combo.setEnabled((not busy) and bool(self._devices))
         self.refresh_devices_button.setEnabled((not busy) and self._state == "idle")
         self.sensitivity_slider.setEnabled(True)
+        self.speed_combo.setEnabled(not busy)
 
         self.model_combo.setEnabled(can_edit_model)
         self.language_combo.setEnabled(can_edit_model)
@@ -560,6 +611,7 @@ class MainWindow(QMainWindow):
     def _update_overlay_controls(self) -> None:
         enabled = bool(self.settings.show_overlay)
         self.position_button.setEnabled(enabled)
+        self.overlay_context_toggle.setEnabled(enabled)
         self.screen_combo.setEnabled(enabled and self.screen_combo.count() > 0)
         if self.overlay.positioning:
             self.position_button.setText("完成定位")
@@ -682,6 +734,23 @@ class MainWindow(QMainWindow):
         self.settings.sensitivity = int(value)
         self.sensitivity_value.setText(f"{int(value)} / 10")
         self._save()
+
+    def _on_speed_changed(self, _index: int) -> None:
+        if self._recording_busy():
+            return
+        value = self.speed_combo.currentData()
+        if not isinstance(value, int) or value not in SPEED_OPTIONS:
+            return
+        self.settings.speed_percent = int(value)
+        self._save()
+        self.audio_panel.set_speed(self.settings.speed_percent)
+        if self.settings.speed_percent > 100:
+            self._set_status(
+                f"播放倍速已设为 {speed_label(self.settings.speed_percent)}，开始配字幕后启用 WSOLA 语速还原",
+                "info",
+            )
+        else:
+            self._set_status("播放倍速已设为原速，倍速适配关闭", "info")
 
     # ------------------------------------------------------------------- models
     def _initial_model_check(self) -> None:
@@ -959,7 +1028,12 @@ class MainWindow(QMainWindow):
         self.stage.set_listening()
         self.overlay.set_session_active(True)
         self._set_status(f"正在启动字幕 · 准备聆听「{device.name}」…", "info")
-        ok = self.engine.start_listening(device.id, device.name, self.settings.sensitivity)
+        ok = self.engine.start_listening(
+            device.id,
+            device.name,
+            self.settings.sensitivity,
+            self.settings.speed_percent,
+        )
         if not ok:
             self.stage.set_idle()
             self.overlay.set_session_active(False)
@@ -1005,10 +1079,17 @@ class MainWindow(QMainWindow):
                     self.settings.device_name = device.name
                     self._save()
         self.device_combo.setToolTip(device_name)
+        speed_suffix = (
+            f" · 倍速适配 {speed_label(self.settings.speed_percent)}"
+            if self.settings.speed_percent > 100
+            else ""
+        )
         if warning:
-            self._set_status(f"{warning}，已开始配字幕", "warn")
+            self._set_status(f"{warning}，已开始配字幕{speed_suffix}", "warn")
         else:
-            self._set_status(f"正在配字幕 · 正在聆听「{device_name}」", "ok")
+            self._set_status(
+                f"正在配字幕 · 正在聆听「{device_name}」{speed_suffix}", "ok"
+            )
 
     def _on_partial_text(self, _uid: int, text: str, start: float, _end: float) -> None:
         text = text.strip()
@@ -1024,10 +1105,13 @@ class MainWindow(QMainWindow):
         text = text.strip()
         if not text:
             return
+        previous = ""
+        if self.settings.overlay_context and self.history.entries:
+            previous = self.history.entries[-1][2]
         self.stage.set_final(text, start)
         self.history.append_entry(start, end, text, language)
         if not self.overlay.positioning:
-            self.overlay.set_final(text)
+            self.overlay.set_final(text, previous)
 
     def _on_capture_error(self, message: str) -> None:
         self._capture_error_text = message
@@ -1100,6 +1184,15 @@ class MainWindow(QMainWindow):
         self.overlay.set_overlay_enabled(bool(checked))
         self._update_overlay_controls()
         self._set_status("字幕悬浮窗已开启" if checked else "字幕悬浮窗已关闭", "info")
+
+    def _on_overlay_context_toggled(self, checked: bool) -> None:
+        self.settings.overlay_context = bool(checked)
+        self._save()
+        self.overlay.set_context_enabled(bool(checked))
+        self._set_status(
+            "字幕悬浮窗将同时显示上一句" if checked else "字幕悬浮窗只显示当前一句",
+            "info",
+        )
 
     def _toggle_positioning(self) -> None:
         if not self.settings.show_overlay:

@@ -67,10 +67,14 @@ def main() -> int:
         anchor_x=0.5,
         anchor_y=0.93,
     )
+    overlay.set_context_enabled(True)
     raw_path = ROOT / "docs" / "_overlay_raw.png"
     try:
         overlay.set_session_active(True)
-        overlay.set_final("今晚八点，我们会在电影院门口见面，不要迟到。")
+        overlay.set_final(
+            "今晚八点，我们会在电影院门口见面，不要迟到。",
+            "画面很精彩，配乐也很好听。",
+        )
         overlay.show()
         for _ in range(12):
             app.processEvents()

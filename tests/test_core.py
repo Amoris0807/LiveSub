@@ -6,7 +6,14 @@ from pathlib import Path
 
 import numpy as np
 
-from livesub.config import Settings, load_settings, save_settings
+from livesub.config import (
+    SPEED_OPTIONS,
+    Settings,
+    load_settings,
+    save_settings,
+    speed_label,
+    speed_to_float,
+)
 from livesub.config import (
     sensitivity_to_speech_threshold,
     sensitivity_to_threshold,
@@ -152,6 +159,7 @@ class SettingsAndTextTests(unittest.TestCase):
             width_percent=0,
             overlay_x=2.5,
             overlay_y=-1.0,
+            speed_percent=999,
             prefer_gpu=0,  # type: ignore[arg-type]
         ).sanitized()
         self.assertEqual(settings.sensitivity, 10)
@@ -162,6 +170,8 @@ class SettingsAndTextTests(unittest.TestCase):
         self.assertEqual(settings.width_percent, 35)
         self.assertEqual(settings.overlay_x, 1.0)
         self.assertEqual(settings.overlay_y, 0.0)
+        self.assertEqual(settings.speed_percent, 100)
+        self.assertTrue(settings.overlay_context)
         self.assertFalse(settings.prefer_gpu)
 
     def test_settings_roundtrip_unicode(self) -> None:
@@ -174,6 +184,8 @@ class SettingsAndTextTests(unittest.TestCase):
                 language="zh",
                 overlay_screen="DISPLAY-2",
                 sensitivity=7,
+                speed_percent=175,
+                overlay_context=False,
             ).sanitized()
             save_settings(original, path)
             loaded = load_settings(path)
@@ -181,6 +193,16 @@ class SettingsAndTextTests(unittest.TestCase):
             self.assertIn("扬声器 (测试)", path.read_text(encoding="utf-8"))
             path.write_text("{not valid json", encoding="utf-8")
             self.assertEqual(load_settings(path), Settings())
+
+    def test_speed_options_and_labels(self) -> None:
+        self.assertEqual(SPEED_OPTIONS, (100, 125, 150, 175, 200, 250, 300))
+        for percent in SPEED_OPTIONS:
+            self.assertEqual(Settings(speed_percent=percent).sanitized().speed_percent, percent)
+        self.assertEqual(speed_label(100), "1×")
+        self.assertEqual(speed_label(175), "1.75×")
+        self.assertEqual(speed_label(200), "2×")
+        self.assertAlmostEqual(speed_to_float(125), 1.25)
+        self.assertAlmostEqual(speed_to_float(300), 3.0)
 
     def test_sensitivity_mapping(self) -> None:
         self.assertAlmostEqual(sensitivity_to_threshold(5), 0.0045)
