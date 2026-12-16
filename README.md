@@ -55,7 +55,7 @@ LiveSub 手机版把离线字幕带到 Android 8.0+：用系统回放捕获（An
 
 ## 获取与运行
 
-- **直接使用**：在 Releases 下载 `LiveSub-1.1.0-win64.zip`，解压后双击 `LiveSub.exe`（内置 `small` 模型，免安装 Python）。
+- **直接使用**：在 [Releases](https://github.com/Amoris0807/LiveSub/releases/tag/v1.1.0) 下载 `LiveSub-1.1.0-win64.zip`，解压后双击 `LiveSub.exe`（内置 `small` 模型，免安装 Python）。
 - **从源码运行**：安装 Python 3.10+ 后运行 `setup.bat` 创建 `.venv` 并安装依赖；首次运行会自动下载 `small` 模型（约 465 MB）。之后双击 `LiveSub.bat` 无控制台启动；需要看输出时用 `LiveSub-debug.bat`；运行日志在 `logs\livesub.log`。
 - 分享给没有 Python 的朋友：发 `LiveSub-1.1.0-win64.zip` 即可，具体见下文“分享给朋友（独立包）”。
 
