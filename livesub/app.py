@@ -9,7 +9,7 @@ import traceback
 from logging.handlers import RotatingFileHandler
 
 from .config import APP_NAME, APP_TITLE, APP_VERSION, LOG_DIR
-from .theme import BG, BG_SOFT, BRASS, FIELD, QSS, TEXT, TEXT_SOFT
+from . import theme as _theme
 from .widgets import make_app_icon
 
 
@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
+    from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from .ui import MainWindow
@@ -69,25 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("LiveSub")
     app.setStyle("Fusion")
     app.setWindowIcon(make_app_icon())
-    app.setStyleSheet(QSS)
-
-    font = QFont("Microsoft YaHei UI")
-    font.setPixelSize(13)
-    app.setFont(font)
-
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(BG))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Base, QColor(FIELD))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(BG_SOFT))
-    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT_SOFT))
-    palette.setColor(QPalette.ColorRole.Button, QColor(BG_SOFT))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(BRASS))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#140E05"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#101A29"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
-    app.setPalette(palette)
+    _theme.apply_app_style(app)
 
     _configure_logging()
 
@@ -112,4 +94,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

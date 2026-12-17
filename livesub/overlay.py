@@ -8,6 +8,8 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QScreen
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
+from . import theme as _theme
+
 IS_WINDOWS = sys.platform == "win32"
 
 if IS_WINDOWS:
@@ -43,14 +45,25 @@ if IS_WINDOWS:
 
 _CARD_QSS = """
 QFrame#subtitleCard {{
-    background-color: rgba(7, 11, 19, {alpha});
+    background-color: rgba({bg_r}, {bg_g}, {bg_b}, {alpha});
     border: {border_w}px solid {border_color};
-    border-radius: 16px;
+    border-radius: {radius}px;
 }}
 """
 
 _BREAK_AFTER = set("，。！？、；：,.!?;: ")
 _NO_LINE_START = set("，。！？、；：,.!?;:）)】》」』”’")
+
+
+def _rgba(hex_color: str, alpha: int) -> str:
+    value = str(hex_color).strip().lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    try:
+        r, g, b = int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+    except (ValueError, IndexError):
+        r, g, b = 255, 250, 240
+    return f"rgba({r}, {g}, {b}, {alpha})"
 
 
 def _wrap_caption_lines(
@@ -170,9 +183,6 @@ class SubtitleOverlay(QWidget):
         self._prev_label.setTextFormat(Qt.TextFormat.PlainText)
         self._prev_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._prev_label.setFont(self._prev_font)
-        self._prev_label.setStyleSheet(
-            "color: rgba(170, 188, 211, 205); background: transparent; border: none;"
-        )
         self._prev_label.hide()
         layout.addWidget(self._prev_label)
 
@@ -192,7 +202,8 @@ class SubtitleOverlay(QWidget):
         self._text = ""
         self._previous_text = ""
         self._show_context = True
-        self._color = "#F8F5EE"
+        self._color = _theme.current_skin().overlay_text
+        self._display_role = "idle"
         self._placeholder = False
         self._session_active = False
         self._visible_enabled = True
@@ -266,24 +277,52 @@ class SubtitleOverlay(QWidget):
             self._reflow()
 
     def _update_card_style(self) -> None:
+        skin = _theme.current_skin()
         alpha = int(round(255 * self._opacity / 100.0))
+        bg_r, bg_g, bg_b = skin.overlay_bg_rgb
         if self._positioning:
-            border_w = 2
-            border_color = "rgba(233, 180, 76, 235)"
-            alpha = max(alpha, 200)
+            border_w = 2.0
+            border_color = _rgba(skin.overlay_position, 255)
+            alpha = max(alpha, 225)
+        elif skin.flat:
+            border_w = 1.4
+            border_color = _rgba(skin.control_border, 245)
         else:
-            border_w = 1
-            border_color = "rgba(255, 255, 255, 28)"
+            border_w = 2.0
+            border_color = _rgba(skin.control_border, 235)
         self._card.setStyleSheet(
             _CARD_QSS.format(
-                alpha=alpha, border_w=border_w, border_color=border_color
+                bg_r=bg_r,
+                bg_g=bg_g,
+                bg_b=bg_b,
+                alpha=alpha,
+                border_w=border_w,
+                border_color=border_color,
+                radius=int(skin.overlay_radius),
             )
+        )
+        self._prev_label.setStyleSheet(
+            f"color: {_rgba(skin.overlay_prev, 232)}; background: transparent; border: none;"
         )
 
     def _set_text_style(self) -> None:
         self._label.setStyleSheet(
             f"color: {self._color}; background: transparent; border: none;"
         )
+
+    def apply_skin(self) -> None:
+        skin = _theme.current_skin()
+        if self._positioning:
+            self._display_role = "position"
+            self._color = skin.overlay_position
+        elif self._display_role == "partial":
+            self._color = skin.overlay_partial
+        else:
+            self._color = skin.overlay_text
+        self._update_card_style()
+        self._set_text_style()
+        if self._text:
+            self._reflow()
 
     # ------------------------------------------------------------------ layout
     def _reflow(self) -> None:
@@ -349,14 +388,18 @@ class SubtitleOverlay(QWidget):
         self.move(geo.x() + local_x, geo.y() + local_y)
 
     # ------------------------------------------------------------------ captions
-    def _display_caption(self, text: str, color: str, keep_timer: bool) -> None:
+    def _display_caption(self, text: str, role: str, keep_timer: bool) -> None:
         if not self._visible_enabled or self._positioning:
             return
         text = text.strip()
         if not text:
             return
+        skin = _theme.current_skin()
         self._text = text
-        self._color = color
+        self._display_role = role
+        self._color = (
+            skin.overlay_partial if role == "partial" else skin.overlay_text
+        )
         self._label.setText(text)
         self._set_text_style()
         self._reflow()
@@ -369,7 +412,7 @@ class SubtitleOverlay(QWidget):
         if text:
             if not text.endswith(("…", "...")):
                 text += "…"
-            self._display_caption(text, "#D5DCE8", keep_timer=True)
+            self._display_caption(text, "partial", keep_timer=True)
 
     def set_final(self, text: str, previous: str = "") -> None:
         """Show a final caption; ``previous`` is an optional context line."""
@@ -377,7 +420,7 @@ class SubtitleOverlay(QWidget):
         previous = previous.strip()
         if text:
             self._previous_text = previous if previous != text else ""
-            self._display_caption(text, "#FBF8F1", keep_timer=True)
+            self._display_caption(text, "final", keep_timer=True)
 
     def set_session_active(self, active: bool) -> None:
         self._session_active = bool(active)
@@ -484,7 +527,8 @@ class SubtitleOverlay(QWidget):
         if active:
             self._text = "拖动到视频字幕的位置，松开即可保存"
             self._previous_text = ""
-            self._color = "#FFD166"
+            self._display_role = "position"
+            self._color = _theme.current_skin().overlay_position
             self._label.setText(self._text)
             self._set_text_style()
             self._update_card_style()

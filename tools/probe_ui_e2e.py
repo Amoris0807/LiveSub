@@ -24,7 +24,7 @@ config.CONFIG_PATH = PROBE_CONFIG
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
-from livesub.theme import QSS
+from livesub import theme as _theme
 from livesub.ui import MainWindow
 from livesub.widgets import make_app_icon
 from tools.probe_iso_e2e import play_wav_to_device
@@ -61,11 +61,8 @@ def main() -> int:
     )
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
     app.setWindowIcon(make_app_icon())
-    font = QFont("Microsoft YaHei UI")
-    font.setPixelSize(13)
-    app.setFont(font)
+    _theme.apply_app_style(app, _theme.current_skin())
 
     window = MainWindow(auto_init=True)
     window._hotkeys_registered = True  # tests must not steal the user's hotkeys
@@ -160,7 +157,7 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
             "automatic 2x speed detection",
         )
         log("auto-detected speed:", window._detected_speed_percent)
-        assert "ADAPT 2×" in window.audio_panel.track_tag.text()
+        assert "倍速适配 2×" in window.audio_panel.track_tag.text()
         assert "自动检测到 2×" in window.status_text.toolTip()
         deadline = time.monotonic() + 30
         while thread.is_alive() and time.monotonic() < deadline:
@@ -202,12 +199,12 @@ def _run_session(window: MainWindow, log, started: float, options) -> int:
         assert window.overlay._prev_label.isVisible(), "previous line label hidden"
         log("overlay previous line:", previous_text)
     if options.auto or options.course:
-        assert "ADAPT 2×" in window.audio_panel.track_tag.text(), "auto speed tag not updated"
+        assert "倍速适配 2×" in window.audio_panel.track_tag.text(), "auto speed tag not updated"
         assert max(starts) >= 6.0, f"timeline did not advance past speed switch: {starts}"
         joined = " ".join(entry[2] for entry in window.history.entries)
         assert "电影院" in joined and "配乐" in joined and "感谢观看" in joined
     elif options.speed > 100:
-        assert "ADAPT" in window.audio_panel.track_tag.text(), "speed tag not updated"
+        assert "倍速适配" in window.audio_panel.track_tag.text(), "speed tag not updated"
         assert "倍速适配" in window.status_text.toolTip()
     assert "停止" in window.audio_panel.start_button.text()
     if options.course:

@@ -44,23 +44,86 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import theme as _theme
 from .config import AUTO_SPEED, DATA_DIR, ROOT, speed_label
 from .theme import (
     BG,
     BORDER,
+    BORDER_SOFT,
     BRASS,
     BRASS_DARK,
     BRASS_LIGHT,
+    BUTTER,
+    BUTTER_DARK,
+    BUTTER_LIGHT,
+    FIELD,
     INK,
+    INK_SOFT,
+    MINT,
+    MINT_DARK,
+    MINT_LIGHT,
     MUTED,
     MUTED_2,
     PANEL,
+    PAPER,
+    PAPER_DEEP,
     ROSE,
+    SAKURA,
+    SAKURA_DARK,
+    SAKURA_LIGHT,
+    SKY,
+    SKY_DARK,
+    SKY_LIGHT,
     TEAL,
     TEXT,
     TEXT_SOFT,
     repolish,
 )
+
+
+def refresh_skin() -> None:
+    """Pull the active skin's colours into this module's globals.
+
+    Paint methods and inline rich-text read these globals at draw time, so a
+    skin switch only needs a repaint after this refresh.
+    """
+    s = _theme.current_skin()
+    global BG, BORDER, BORDER_SOFT, BRASS, BRASS_DARK, BRASS_LIGHT
+    global BUTTER, BUTTER_DARK, BUTTER_LIGHT, FIELD, INK, INK_SOFT
+    global MINT, MINT_DARK, MINT_LIGHT, MUTED, MUTED_2, PANEL, PANEL_2
+    global PAPER, PAPER_DEEP, ROSE, SAKURA, SAKURA_DARK, SAKURA_LIGHT
+    global SKY, SKY_DARK, SKY_LIGHT, TEAL, TEXT, TEXT_SOFT
+    BG = s.page
+    BORDER = s.control_border
+    BORDER_SOFT = s.border_soft
+    BRASS = s.accent
+    BRASS_DARK = s.accent_dark
+    BRASS_LIGHT = s.accent_light
+    BUTTER = s.primary_bg
+    BUTTER_DARK = s.primary_pressed
+    BUTTER_LIGHT = s.primary_hover
+    FIELD = s.field
+    INK = s.ink
+    INK_SOFT = s.ink_soft
+    MINT = s.wave_base
+    MINT_DARK = s.wave_strong
+    MINT_LIGHT = s.accent_light
+    MUTED = s.muted
+    MUTED_2 = s.muted_2
+    PANEL = s.panel
+    PANEL_2 = s.panel_alt
+    PAPER = s.page
+    PAPER_DEEP = s.page_alt
+    ROSE = s.accent_dark
+    SAKURA = s.accent
+    SAKURA_DARK = s.accent_dark
+    SAKURA_LIGHT = s.accent_light
+    SKY = s.accent
+    SKY_DARK = s.accent_dark
+    SKY_LIGHT = s.stage_bg
+    TEAL = s.wave_strong
+    TEXT = s.ink
+    TEXT_SOFT = s.ink_soft
 
 
 def _blend(a: QColor, b: QColor, t: float) -> QColor:
@@ -73,47 +136,103 @@ def _blend(a: QColor, b: QColor, t: float) -> QColor:
     )
 
 
+def _card_rect(widget: QWidget, shadow: float = 6.0) -> QRectF:
+    return QRectF(
+        1.5,
+        1.5,
+        max(2.0, widget.width() - shadow - 2.5),
+        max(2.0, widget.height() - shadow - 2.5),
+    )
+
+
+def _draw_hard_card(
+    painter: QPainter,
+    card: QRectF,
+    radius: float,
+    fill: str,
+    shadow: float = 5.0,
+    border_width: float = 2.4,
+) -> None:
+    """Card painter that follows the active skin.
+
+    Paper keeps the hard ink shadow; flat skins drop the shadow and use a
+    single calm outline.
+    """
+    skin = _theme.current_skin()
+    shadow = 0.0 if skin.flat else shadow
+    border_width = float(border_width if skin.border_w >= 2.0 else min(border_width, 1.2))
+    painter.setPen(Qt.PenStyle.NoPen)
+    if shadow > 0:
+        painter.setBrush(QColor(skin.ink))
+        painter.drawRoundedRect(card.translated(shadow, shadow), radius, radius)
+    border_color = QColor(skin.ink) if not skin.flat else QColor(skin.control_border)
+    painter.setPen(QPen(border_color, border_width))
+    painter.setBrush(QColor(fill))
+    painter.drawRoundedRect(card, radius, radius)
+
+
 def draw_brand(painter: QPainter, rect: QRectF) -> None:
+    """A tiny retro TV mascot: coral body, cream screen, one ink play triangle."""
+    skin = _theme.current_skin()
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     w, h = rect.width(), rect.height()
-    path = QPainterPath()
-    path.addRoundedRect(rect, w * 0.27, w * 0.27)
-    gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    gradient.setColorAt(0.0, QColor("#FFE6AE"))
-    gradient.setColorAt(0.45, QColor("#ECB650"))
-    gradient.setColorAt(1.0, QColor("#BD8228"))
-    painter.fillPath(path, gradient)
-
-    # Soft highlight in the upper-left corner.
-    highlight = QRadialGradient(
-        QPointF(rect.left() + w * 0.25, rect.top() + h * 0.18), w * 0.6
-    )
-    highlight.setColorAt(0.0, QColor(255, 255, 255, 70))
-    highlight.setColorAt(1.0, QColor(255, 255, 255, 0))
-    painter.setClipPath(path)
-    painter.fillRect(rect, highlight)
-
     ink = QColor(INK)
-    # Play triangle, nudged upward to leave room for the caption bars.
+    x0, y0 = rect.left(), rect.top()
+
+    def px(t: float) -> float:
+        return x0 + w * t
+
+    def py(t: float) -> float:
+        return y0 + h * t
+
+    # Antenna ears.
+    antenna_pen = QPen(ink, max(2.0, w * 0.052))
+    antenna_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    antenna_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(antenna_pen)
+    painter.drawLine(QPointF(px(0.50), py(0.27)), QPointF(px(0.34), py(0.08)))
+    painter.drawLine(QPointF(px(0.50), py(0.27)), QPointF(px(0.65), py(0.08)))
+
+    # Two little feet.
+    foot_pen = QPen(ink, max(2.2, w * 0.075))
+    foot_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(foot_pen)
+    painter.drawLine(QPointF(px(0.29), py(0.85)), QPointF(px(0.29), py(0.92)))
+    painter.drawLine(QPointF(px(0.71), py(0.85)), QPointF(px(0.71), py(0.92)))
+
+    # TV body with hard shadow.
+    body = QRectF(px(0.11), py(0.24), w * 0.78, h * 0.62)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(ink)
+    painter.drawRoundedRect(body.translated(w * 0.045, h * 0.05), w * 0.18, w * 0.18)
+    painter.setPen(QPen(ink, max(1.4, w * 0.048)))
+    painter.setBrush(QColor(skin.logo_body))
+    painter.drawRoundedRect(body, w * 0.18, w * 0.18)
+
+    # Cream screen.
+    screen = QRectF(px(0.19), py(0.32), w * 0.62, h * 0.38)
+    painter.setPen(QPen(ink, max(1.2, w * 0.04)))
+    painter.setBrush(QColor(skin.logo_screen))
+    painter.drawRoundedRect(screen, w * 0.09, w * 0.09)
+
+    # Play triangle.
     triangle = QPolygonF(
         [
-            QPointF(rect.left() + w * 0.37, rect.top() + h * 0.23),
-            QPointF(rect.left() + w * 0.37, rect.top() + h * 0.62),
-            QPointF(rect.left() + w * 0.68, rect.top() + h * 0.425),
+            QPointF(px(0.42), py(0.39)),
+            QPointF(px(0.42), py(0.63)),
+            QPointF(px(0.63), py(0.51)),
         ]
     )
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(ink)
     painter.drawPolygon(triangle)
 
-    bar_pen = QPen(QColor(INK), max(2.0, h * 0.075))
+    # Speaker/caption line under the screen.
+    bar_pen = QPen(ink, max(1.8, h * 0.058))
     bar_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     painter.setPen(bar_pen)
-    painter.drawLine(
-        QPointF(rect.left() + w * 0.27, rect.top() + h * 0.78),
-        QPointF(rect.left() + w * 0.73, rect.top() + h * 0.78),
-    )
+    painter.drawLine(QPointF(px(0.38), py(0.78)), QPointF(px(0.62), py(0.78)))
     painter.restore()
 
 
@@ -159,8 +278,9 @@ class ChevronComboBox(QComboBox):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        color = QColor("#91A2BA") if self.isEnabled() else QColor("#48566B")
-        pen = QPen(color, 1.7)
+        skin = _theme.current_skin()
+        color = QColor(skin.ink) if self.isEnabled() else QColor(skin.disabled_text)
+        pen = QPen(color, 1.5 if skin.flat else 2.0)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
@@ -214,33 +334,40 @@ class ToggleSwitch(QAbstractButton):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        track = QRectF(1, 2, self.width() - 2, self.height() - 4)
-        off_color = QColor("#26364C")
-        on_color = QColor(BRASS)
+        skin = _theme.current_skin()
+        track = QRectF(2, 3, self.width() - 4, self.height() - 6)
+        off_color = QColor(skin.toggle_off)
+        on_color = QColor(skin.accent)
         if not self.isEnabled():
-            off_color = QColor("#19222F")
-            on_color = QColor("#6D5A34")
+            off_color = QColor(skin.toggle_off_disabled)
+            on_color = QColor(skin.toggle_on_disabled)
         track_color = _blend(off_color, on_color, self._offset)
-        painter.setPen(Qt.PenStyle.NoPen)
+        border_w = 1.4 if skin.flat else 2.0
+        painter.setPen(QPen(QColor(skin.control_border), border_w))
         painter.setBrush(track_color)
         painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
 
-        knob_d = self.height() - 8
-        left = 4 + self._offset * (self.width() - knob_d - 8)
-        knob = QRectF(left, 4, knob_d, knob_d)
-        knob_color = QColor("#F8F0DD") if self.isEnabled() else QColor("#7B8492")
+        knob_d = self.height() - 10
+        left = 5 + self._offset * (self.width() - knob_d - 10)
+        knob = QRectF(left, 5, knob_d, knob_d)
+        knob_color = QColor(skin.knob) if self.isEnabled() else QColor(skin.knob_disabled)
+        painter.setPen(QPen(QColor(skin.control_border), border_w))
         painter.setBrush(knob_color)
         painter.drawEllipse(knob)
+        # tiny paper highlight on the knob
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 110 if skin.flat else 190))
+        painter.drawEllipse(QPointF(left + knob_d * 0.34, 5 + knob_d * 0.32), 1.3, 1.3)
 
 
 class StatusPill(QFrame):
     TONES = {
-        "idle": ("#8494AA", "#101A29", "#24344B"),
-        "info": ("#9DB6D8", "#101D2F", "#293C55"),
-        "ok": ("#7ED8C8", "#0D2222", "#1F4542"),
-        "live": ("#FFD277", "#2A2011", "#5B431D"),
-        "warn": ("#E7B968", "#261D10", "#4E3D20"),
-        "error": ("#F48E98", "#2B141A", "#5D2B35"),
+        "idle": (INK_SOFT, "#FFF3D6", INK),
+        "info": ("#2F7E9E", "#D9F1FC", INK),
+        "ok": ("#2F7D65", "#D5F4E8", INK),
+        "live": ("#B23E5A", "#FFD1DC", INK),
+        "warn": ("#8A6418", "#FFE9A9", INK),
+        "error": ("#B23E5A", "#FFD9E1", INK),
     }
 
     def __init__(self, text: str = "待机", tone: str = "idle", parent: QWidget | None = None) -> None:
@@ -258,17 +385,23 @@ class StatusPill(QFrame):
         self.set_status(text, tone)
 
     def set_status(self, text: str, tone: str = "idle") -> None:
-        if tone not in self.TONES:
+        tones = _theme.current_skin().tones
+        if tone not in tones:
             tone = "idle"
-        fg, bg, border = self.TONES[tone]
+        self._tone = tone
+        fg, bg, border = tones[tone]
+        border_w = 1.4 if _theme.current_skin().flat else 2
         self.setStyleSheet(
-            f"QFrame#statusPill {{ background-color: {bg}; border: 1px solid {border}; border-radius: 14px; }}"
+            f"QFrame#statusPill {{ background-color: {bg}; border: {border_w}px solid {border}; border-radius: 13px; }}"
         )
-        self._dot.setStyleSheet(f"color: {fg}; font-size: 9px; background: transparent;")
+        self._dot.setStyleSheet(f"color: {fg}; font-size: 8px; background: transparent;")
         self._text.setStyleSheet(
-            f"color: {fg}; font-size: 12px; font-weight: 600; background: transparent;"
+            f"color: {fg}; font-size: 12px; font-weight: 700; background: transparent;"
         )
         self._text.setText(text)
+
+    def apply_skin(self) -> None:
+        self.set_status(self._text.text(), getattr(self, "_tone", "idle"))
 
     def text(self) -> str:
         return self._text.text()
@@ -281,8 +414,8 @@ class WaveformWidget(QWidget):
         super().__init__(parent)
         self._levels: deque[float] = deque([0.0] * 88, maxlen=88)
         self._active = False
-        self.setMinimumHeight(62)
-        self.setMaximumHeight(82)
+        self.setMinimumHeight(54)
+        self.setMaximumHeight(72)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._timer = QTimer(self)
         self._timer.setInterval(33)
@@ -311,9 +444,13 @@ class WaveformWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, h = self.width(), self.height()
         mid = h / 2.0
+        skin = _theme.current_skin()
 
-        # baseline
-        painter.setPen(QPen(QColor(38, 55, 80, 190), 1))
+        baseline = QColor(skin.ink)
+        baseline.setAlpha(int(skin.wave_baseline_alpha))
+        baseline_pen = QPen(baseline, 1.2)
+        baseline_pen.setStyle(Qt.PenStyle.DotLine)
+        painter.setPen(baseline_pen)
         painter.drawLine(0, int(mid), w, int(mid))
 
         levels = list(self._levels)
@@ -321,26 +458,22 @@ class WaveformWidget(QWidget):
         if n == 0 or w <= 0:
             return
         slot = w / n
-        bar_w = max(2.0, slot * 0.46)
-        base = QColor("#2A4759")
-        mid_color = QColor("#51C7B7")
-        peak = QColor(BRASS)
+        bar_w = max(2.2, slot * 0.50)
 
         for i, value in enumerate(levels):
             x = i * slot + (slot - bar_w) / 2.0
             if value <= 0.0005:
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor("#24364B"))
-                bar_h = 2.0
-                color = QColor("#24364B")
+                painter.setBrush(QColor(skin.wave_empty))
+                bar_h = 3.0
             else:
                 shaped = value ** 0.62
-                bar_h = max(3.0, shaped * (h * 0.82))
-                if value < 0.55:
-                    color = _blend(base, mid_color, value / 0.55)
-                else:
-                    color = _blend(mid_color, peak, (value - 0.55) / 0.45)
-                color.setAlpha(150 + int(105 * min(1.0, value * 1.8)))
+                bar_h = max(4.0, shaped * (h * 0.80))
+                color = _blend(
+                    QColor(skin.wave_base),
+                    QColor(skin.wave_strong),
+                    min(1.0, value * 1.15),
+                )
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(color)
             painter.drawRoundedRect(
@@ -349,20 +482,20 @@ class WaveformWidget(QWidget):
 
 
 class SubtitleStage(QFrame):
-    """Editorial hero panel that mirrors the live subtitle in the app."""
+    """Paper speech-bubble panel for the live caption."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("stage")
-        self.setMinimumHeight(228)
+        self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 21, 28, 19)
-        layout.setSpacing(10)
+        layout.setContentsMargins(30, 16, 30, 16)
+        layout.setSpacing(6)
 
         header = QHBoxLayout()
         header.setSpacing(10)
-        self.kicker = QLabel("●  实时字幕  /  LIVE CAPTION")
+        self.kicker = QLabel("实时字幕")
         self.kicker.setObjectName("trackTag")
         self.time_label = QLabel("00:00")
         self.time_label.setObjectName("timeCode")
@@ -379,37 +512,32 @@ class SubtitleStage(QFrame):
         self.caption.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         caption_font = QFont("Microsoft YaHei UI")
         caption_font.setPixelSize(25)
-        caption_font.setWeight(QFont.Weight.DemiBold)
+        caption_font.setWeight(QFont.Weight.Bold)
         self.caption.setFont(caption_font)
-        self.caption.setMinimumHeight(82)
+        self.caption.setMinimumHeight(80)
         layout.addWidget(self.caption)
         layout.addStretch(1)
 
-        self.hint = QLabel("字幕只在本机生成，音频不会上传。")
+        # 保留对象供既有调用方设置文本，但不再占用界面空间。
+        self.hint = QLabel("")
         self.hint.setObjectName("hintLabel")
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
+        self.hint.hide()
 
         self._course_mode = False
         self._active = False
-        self._kicker_idle = "●  实时字幕  /  LIVE CAPTION"
+        self._kicker_idle = "实时字幕"
+        self._state = "idle"
+        self._live_text = ""
+        self._live_start = 0.0
         self.set_idle()
 
     def _caption_kicker(self) -> str:
-        return (
-            "●  网课模式  /  LECTURE"
-            if self._course_mode
-            else "●  实时字幕  /  LIVE CAPTION"
-        )
+        return "网课模式" if self._course_mode else "实时字幕"
 
     def set_course_mode(self, enabled: bool) -> None:
         """Switch the editorial stage between home viewing and lecture mode."""
         self._course_mode = bool(enabled)
-        self._kicker_idle = (
-            "●  网课模式  /  LECTURE MODE"
-            if self._course_mode
-            else "●  实时字幕  /  LIVE CAPTION"
-        )
+        self._kicker_idle = "网课模式" if self._course_mode else "实时字幕"
         if self._active:
             self.kicker.setText(self._caption_kicker())
         else:
@@ -418,46 +546,42 @@ class SubtitleStage(QFrame):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        skin = _theme.current_skin()
+        radius = float(skin.stage_radius)
+        rect = _card_rect(self, 6.0 if not skin.flat else 2.0)
         path = QPainterPath()
-        path.addRoundedRect(rect, 18, 18)
-        bg = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        bg.setColorAt(0.0, QColor("#162336"))
-        bg.setColorAt(0.48, QColor("#0C1524"))
-        bg.setColorAt(1.0, QColor("#09101A"))
-        painter.fillPath(path, bg)
-
-        painter.save()
-        painter.setClipPath(path)
-        glow = QRadialGradient(
-            QPointF(rect.width() * 0.82, rect.height() * 0.02), rect.width() * 0.58
-        )
-        glow.setColorAt(0.0, QColor(232, 178, 76, 54))
-        glow.setColorAt(0.45, QColor(232, 178, 76, 16))
-        glow.setColorAt(1.0, QColor(232, 178, 76, 0))
-        painter.fillRect(rect, glow)
-
-        # "CC" watermark at lower right.
-        wm_font = QFont("Bahnschrift")
-        wm_font.setPixelSize(108)
-        wm_font.setWeight(QFont.Weight.Bold)
-        painter.setFont(wm_font)
-        painter.setPen(QColor(255, 255, 255, 9))
-        painter.drawText(
-            QRectF(rect.width() - 190, rect.height() - 135, 160, 108),
-            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom),
-            "CC",
-        )
-
-        # Vertical brass registration mark at the left edge.
+        path.addRoundedRect(rect, radius, radius)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(232, 178, 76, 185))
-        painter.drawRoundedRect(QRectF(0, 58, 4, self.height() - 116), 2, 2)
-        painter.restore()
+        if not skin.flat:
+            painter.setBrush(QColor(skin.ink))
+            painter.drawRoundedRect(
+                rect.translated(skin.shadow, skin.shadow), radius, radius
+            )
+        painter.fillPath(path, QColor(skin.stage_bg))
+
+        # Little speech-bubble tail under the caption label.
+        geom = self.caption.geometry()
+        if skin.bubble_tail and geom.width() > 20:
+            tail = QPolygonF(
+                [
+                    QPointF(geom.left() + 30, geom.bottom() - 2),
+                    QPointF(geom.left() + 58, geom.bottom() - 2),
+                    QPointF(geom.left() + 38, geom.bottom() + 12),
+                ]
+            )
+            painter.setPen(QPen(QColor(skin.control_border), 2.0))
+            painter.setBrush(QColor(skin.stage_card))
+            painter.drawPolygon(tail)
+            # hide the short stretch of bubble outline the tail grows out of
+            painter.setPen(QPen(QColor(skin.stage_card), 2.5))
+            painter.drawLine(
+                QPointF(geom.left() + 32, geom.bottom() - 1),
+                QPointF(geom.left() + 56, geom.bottom() - 1),
+            )
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor("#2B3D56"), 1))
-        painter.drawRoundedRect(rect, 18, 18)
+        painter.setPen(QPen(QColor(skin.control_border), float(skin.border_w)))
+        painter.drawRoundedRect(rect, radius, radius)
 
     @staticmethod
     def _mmss(start: float) -> str:
@@ -465,74 +589,89 @@ class SubtitleStage(QFrame):
         return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
     def _set_caption(self, text: str, color: str) -> None:
-        self.caption.setStyleSheet(f"color: {color}; background: transparent; border: none;")
+        skin = _theme.current_skin()
+        border_w = "1.2" if skin.flat else "2"
+        radius = max(8.0, float(skin.stage_radius) - 2.0)
+        self.caption.setStyleSheet(
+            f"color: {color};"
+            f"background-color: {skin.stage_card};"
+            f"border: {border_w}px solid {skin.control_border};"
+            f"border-radius: {radius:.0f}px;"
+            "padding: 12px 18px;"
+        )
         self.caption.setText(text)
 
     def set_idle(self) -> None:
+        s = _theme.current_skin()
+        self._state = "idle"
         self._active = False
         self.kicker.setText(self._kicker_idle)
-        self.kicker.setStyleSheet(f"color: {MUTED_2};")
+        self.kicker.setStyleSheet(f"color: {s.muted};")
         if self._course_mode:
-            self._set_caption("网课精听，倍速也能跟上。", "#C6D2E2")
+            self._set_caption("网课精听，倍速也能跟上。", s.stage_muted)
         else:
-            self._set_caption("为正在播放的视频，配上实时字幕。", "#A9B6C9")
+            self._set_caption("为正在播放的视频配上字幕。", s.stage_muted)
         self.time_label.setText("00:00")
-        if self._course_mode:
-            self.hint.setText(
-                "网课模式：自动还原倍速、保留课堂术语和重点；结束后可在左下角导出课堂笔记。"
-            )
-        else:
-            self.hint.setText("点击下方「开始配字幕」，播放器里放什么就识别什么，无需导入视频文件。")
         self.update()
 
     def set_listening(self) -> None:
+        s = _theme.current_skin()
+        self._state = "listening"
         self._active = True
-        self.kicker.setText(
-            "●  网课模式  /  LISTENING"
-            if self._course_mode
-            else "●  实时字幕  /  LISTENING"
-        )
-        self.kicker.setStyleSheet(f"color: {TEAL};")
-        self._set_caption(
-            "正在聆听网课讲解…" if self._course_mode else "正在聆听系统声音…", "#B9C7DA"
-        )
+        self.kicker.setText(self._caption_kicker())
+        self.kicker.setStyleSheet(f"color: {s.wave_strong};")
+        self._set_caption("正在聆听…", s.stage_muted)
         self.time_label.setText("00:00")
-        if self._course_mode:
-            self.hint.setText("倍速播放也可以：检测到倍速后自动还原；术语和课堂主题下一句生效。")
-        else:
-            self.hint.setText("现在播放视频即可，字幕会在识别完成后自动出现。")
         self.update()
 
     def set_partial(self, text: str, start: float) -> None:
+        s = _theme.current_skin()
+        self._state = "partial"
+        self._live_text = text
+        self._live_start = start
         self._active = True
         self.kicker.setText(self._caption_kicker())
-        self.kicker.setStyleSheet(f"color: {BRASS};")
-        self._set_caption(text + "…", "#D6DFEC")
+        self.kicker.setStyleSheet(f"color: {s.stage_kicker};")
+        self._set_caption(text + "…", s.stage_partial)
         self.time_label.setText(self._mmss(start))
 
     def set_final(self, text: str, start: float) -> None:
+        s = _theme.current_skin()
+        self._state = "final"
+        self._live_text = text
+        self._live_start = start
         self._active = True
         self.kicker.setText(self._caption_kicker())
-        self.kicker.setStyleSheet(f"color: {BRASS};")
-        self._set_caption(text, "#FBF8F1")
+        self.kicker.setStyleSheet(f"color: {s.stage_kicker};")
+        self._set_caption(text, s.stage_ink)
         self.time_label.setText(self._mmss(start))
+
+    def apply_skin(self) -> None:
+        if self._state == "partial":
+            self.set_partial(self._live_text, self._live_start)
+        elif self._state == "final":
+            self.set_final(self._live_text, self._live_start)
+        elif self._state == "listening":
+            self.set_listening()
+        else:
+            self.set_idle()
 
 
 class AudioPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("audioPanel")
-        self.setMinimumHeight(206)
+        self.setMinimumHeight(188)
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 15, 20, 15)
-        root.setSpacing(8)
+        root.setContentsMargins(20, 14, 20, 14)
+        root.setSpacing(6)
 
         header = QHBoxLayout()
-        title = QLabel("系统声轨")
+        title = QLabel("系统声音")
         title.setObjectName("cardTitle")
-        self.track_tag = QLabel("SYSTEM AUDIO  /  16 kHz")
+        self.track_tag = QLabel("16 kHz")
         self.track_tag.setObjectName("trackTag")
-        self._base_tag = "SYSTEM AUDIO  /  16 kHz"
+        self._base_tag = "16 kHz"
         self.elapsed_label = QLabel("00:00")
         self.elapsed_label.setObjectName("timeCode")
         header.addWidget(title)
@@ -550,18 +689,29 @@ class AudioPanel(QFrame):
         self.start_button = QPushButton("开始配字幕")
         self.start_button.setObjectName("primaryButton")
         self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.start_button.setMinimumHeight(46)
-        self.start_button.setMinimumWidth(188)
+        self.start_button.setMinimumHeight(44)
+        self.start_button.setMinimumWidth(168)
+        self.start_button.setToolTip("快捷键 Ctrl+Alt+S")
         self.start_button.setProperty("recording", False)
-        self.hotkey_hint = QLabel("Ctrl+Alt+S  开始 / 停止")
-        self.hotkey_hint.setObjectName("shortcutHint")
-        self.hotkey_hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         controls.addWidget(self.start_button)
         controls.addStretch(1)
-        controls.addWidget(self.hotkey_hint)
         root.addLayout(controls)
 
         self.set_recording(False)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        skin = _theme.current_skin()
+        card = _card_rect(self, 5.5 if not skin.flat else 2.0)
+        _draw_hard_card(
+            painter,
+            card,
+            float(skin.card_radius),
+            skin.audio_bg,
+            shadow=float(skin.shadow),
+            border_width=float(skin.border_w),
+        )
 
     def set_elapsed(self, seconds: int) -> None:
         seconds = max(0, int(seconds))
@@ -584,10 +734,10 @@ class AudioPanel(QFrame):
     def set_speed(self, percent: int) -> None:
         """Reflect an active playback-speed adaptation in the track label."""
         if int(percent) == AUTO_SPEED:
-            self.track_tag.setText(f"{self._base_tag}  /  AUTO SPEED")
+            self.track_tag.setText(f"{self._base_tag} · 自动倍速")
             return
         if int(percent) > 100:
-            self.track_tag.setText(f"{self._base_tag}  /  ADAPT {speed_label(percent)}")
+            self.track_tag.setText(f"{self._base_tag} · 倍速适配 {speed_label(percent)}")
         else:
             self.track_tag.setText(self._base_tag)
 
@@ -601,12 +751,6 @@ def srt_timestamp(seconds: float) -> str:
 
 
 class HistoryPanel(QFrame):
-    EMPTY_HTML = (
-        '<div style="color:#5F7088; font-size:13px; margin-top:16px;">'
-        "字幕记录会出现在这里。结束后可以一键导出 SRT 字幕文件。"
-        "</div>"
-    )
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("historyPanel")
@@ -662,6 +806,39 @@ class HistoryPanel(QFrame):
         self.clear_button.clicked.connect(self.clear_history)
         self._refresh_placeholder()
 
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        skin = _theme.current_skin()
+        card = _card_rect(self, 5.5 if not skin.flat else 2.0)
+        _draw_hard_card(
+            painter,
+            card,
+            float(skin.card_radius),
+            skin.panel,
+            shadow=float(skin.shadow),
+            border_width=float(skin.border_w),
+        )
+
+    @staticmethod
+    def _empty_html() -> str:
+        return (
+            f'<div style="color:{MUTED}; font-family:Microsoft YaHei UI; font-size:13px; margin-top:12px;">'
+            "字幕会显示在这里。"
+            "</div>"
+        )
+
+    def apply_skin(self) -> None:
+        if self.entries:
+            self.view.setHtml("".join(
+                self._entry_html(index, item)
+                for index, item in enumerate(self.entries, start=1)
+            ))
+            QTimer.singleShot(0, self._scroll_to_bottom)
+        else:
+            self.view.setHtml(self._empty_html())
+        self.update()
+
     def set_course_mode(self, enabled: bool) -> None:
         self._course_mode = bool(enabled)
         self.notes_button.setVisible(self._course_mode)
@@ -679,7 +856,7 @@ class HistoryPanel(QFrame):
         self.clear_button.setEnabled(has_entries)
         self.count_label.setText(f"{len(self.entries)} 条")
         if not has_entries:
-            self.view.setHtml(self.EMPTY_HTML)
+            self.view.setHtml(self._empty_html())
 
     def clear_history(self) -> None:
         self.entries.clear()
@@ -691,15 +868,15 @@ class HistoryPanel(QFrame):
         start, _end, text, language = item
         seconds = max(0, int(start))
         stamp = f"{seconds // 60:02d}:{seconds % 60:02d}"
-        lang = (language or "").upper()
         safe_text = html.escape(text).replace("\n", "<br/>")
-        meta = f"<span style='color:#E8B24C; font-family:Consolas; font-size:11px;'>[{stamp}]</span>"
-        if lang:
-            meta += f"&nbsp;&nbsp;<span style='color:#70829B; font-family:Consolas; font-size:10px;'>{html.escape(lang)}</span>"
+        meta = (
+            f"<span style='color:{SAKURA_DARK}; font-family:Microsoft YaHei UI; "
+            f"font-size:11px; font-weight:600;'>[{stamp}]</span>"
+        )
         return (
             "<div style='margin:0 0 11px 0;'>"
             f"{meta}<br/>"
-            f"<span style='color:#EEF1F6; font-size:14px;'>{safe_text}</span>"
+            f"<span style='color:{INK}; font-family:Microsoft YaHei UI; font-size:14px;'>{safe_text}</span>"
             "</div>"
         )
 
@@ -846,23 +1023,49 @@ class HistoryPanel(QFrame):
 
 
 class PanelCard(QFrame):
-    def __init__(
-        self, title: str, subtitle: str = "", parent: QWidget | None = None
-    ) -> None:
+    def __init__(self, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("panel")
         self.root = QVBoxLayout(self)
-        self.root.setContentsMargins(16, 13, 16, 14)
-        self.root.setSpacing(8)
+        self.root.setContentsMargins(12, 8, 12, 8)
+        self.root.setSpacing(5)
 
         header = QHBoxLayout()
-        header.setSpacing(6)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("cardTitle")
-        self.subtitle_label = QLabel(subtitle)
-        self.subtitle_label.setObjectName("cardSub")
         header.addWidget(self.title_label)
         header.addStretch(1)
-        if subtitle:
-            header.addWidget(self.subtitle_label)
         self.root.addLayout(header)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        skin = _theme.current_skin()
+        card = _card_rect(self, 4.5 if not skin.flat else 2.0)
+        _draw_hard_card(
+            painter,
+            card,
+            float(skin.panel_radius),
+            skin.panel,
+            shadow=float(skin.panel_shadow),
+            border_width=min(2.2, float(skin.border_w)) if skin.flat else 2.2,
+        )
+
+
+class PaperBackdrop(QWidget):
+    """Warm graph-paper background (the app's sketchbook page)."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        skin = _theme.current_skin()
+        painter.fillRect(self.rect(), QColor(skin.page))
+        if not skin.grid:
+            return
+        w, h = self.width(), self.height()
+        grid_pen = QPen(QColor(skin.grid_color), 1.0)
+        painter.setPen(grid_pen)
+        step = 30
+        for x in range(0, w + step, step):
+            painter.drawLine(x, 0, x, h)
+        for y in range(0, h + step, step):
+            painter.drawLine(0, y, w, y)

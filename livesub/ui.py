@@ -7,6 +7,7 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QGuiApplication, QScreen
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import theme as _theme
 from .audio_capture import AudioDeviceError, LoopbackDevice, list_loopback_devices
 from .catalog import LANGUAGE_LABELS, LANGUAGES, MODEL_ORDER, MODEL_SPECS
 from .config import (
@@ -36,16 +38,18 @@ from .config import (
 )
 from .engine import RecognitionEngine
 from .overlay import SubtitleOverlay
-from .theme import BRASS, MUTED_2, repolish
+from .theme import repolish
 from .widgets import (
     AudioPanel,
     BrandMark,
     ChevronComboBox,
     HistoryPanel,
+    PaperBackdrop,
     PanelCard,
     StatusPill,
     SubtitleStage,
     ToggleSwitch,
+    refresh_skin as refresh_widget_skin,
 )
 
 IS_WINDOWS = sys.platform == "win32"
@@ -87,10 +91,15 @@ class MainWindow(QMainWindow):
     def __init__(self, auto_init: bool = True, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(APP_TITLE)
-        self.setMinimumSize(1160, 780)
-        self.resize(1280, 860)
+        self.setMinimumSize(1160, 760)
+        self.resize(1280, 880)
 
         self.settings: Settings = load_settings()
+        _theme.set_skin(self.settings.skin)
+        refresh_widget_skin()
+        app = QApplication.instance()
+        if app is not None:
+            _theme.apply_app_style(app, _theme.current_skin())
         if self.settings.course_mode:
             # Course mode is a "ready to study" preset: automatic speed,
             # context caption and a Chinese lecture prompt are the defaults.
@@ -130,6 +139,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_engine()
         self._connect_ui()
+        self._apply_skin(self.settings.skin)
         self._load_screens()
         self._load_devices(announce=False)
         self.audio_panel.set_speed(
@@ -160,7 +170,7 @@ class MainWindow(QMainWindow):
         self.overlay.set_context_enabled(s.overlay_context)
 
     def _build_ui(self) -> None:
-        central = QWidget()
+        central = PaperBackdrop()
         central.setObjectName("root")
         self.setCentralWidget(central)
         outer = QVBoxLayout(central)
@@ -181,7 +191,8 @@ class MainWindow(QMainWindow):
         left.addWidget(self.history, 1)
         body.addLayout(left, 1)
 
-        right = QScrollArea()
+        self.right_scroll = QScrollArea()
+        right = self.right_scroll
         right.setObjectName("rightScroll")
         right.setWidgetResizable(True)
         right.setFrameShape(QFrame.Shape.NoFrame)
@@ -218,15 +229,33 @@ class MainWindow(QMainWindow):
         brand_title.setObjectName("brandTitle")
         version = QLabel(f"v{APP_VERSION}")
         version.setObjectName("versionTag")
+        self.signature_label = QLabel("by：查力文")
+        self.signature_label.setObjectName("signatureTag")
+        self.signature_label.setToolTip("LiveSub 界面绘制 / 美化：查力文")
         top.addWidget(brand_title, 0, Qt.AlignmentFlag.AlignBaseline)
         top.addWidget(version, 0, Qt.AlignmentFlag.AlignBaseline)
+        top.addSpacing(4)
+        top.addWidget(self.signature_label, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addStretch(1)
         titles.addLayout(top)
-        self.tagline = QLabel("让电脑里正在播放的一切，都长出字幕")
+        self.tagline = QLabel("给正在播放的视频配字幕")
         self.tagline.setObjectName("brandTag")
         titles.addWidget(self.tagline)
         header.addLayout(titles)
         header.addStretch(1)
+
+        skin_label = QLabel("皮肤")
+        skin_label.setObjectName("fieldLabel")
+        self.skin_combo = ChevronComboBox()
+        self.skin_combo.setMinimumWidth(98)
+        for key in _theme.SKIN_ORDER:
+            self.skin_combo.addItem(_theme.SKIN_LABELS[key], key)
+        skin_index = self.skin_combo.findData(self.settings.skin)
+        self.skin_combo.setCurrentIndex(max(0, skin_index))
+        self.skin_combo.setToolTip("切换界面和悬浮字幕的皮肤，立即生效并自动保存")
+        header.addWidget(skin_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self.skin_combo, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addSpacing(4)
 
         self.course_badge = QFrame()
         self.course_badge.setObjectName("courseBadge")
@@ -235,15 +264,12 @@ class MainWindow(QMainWindow):
         badge_layout.setSpacing(8)
         self.course_title = QLabel("网课模式")
         self.course_title.setObjectName("courseTitle")
-        self.course_sub = QLabel("倍速精听")
-        self.course_sub.setObjectName("courseSub")
         self.course_mode_toggle = ToggleSwitch()
         self.course_mode_toggle.set_checked_silent(self.settings.course_mode)
         self.course_mode_toggle.setToolTip(
             "网课特化：自动检测并还原倍速、显示上一句、保留课堂术语；结束后可导出 Markdown 课堂笔记"
         )
         badge_layout.addWidget(self.course_title)
-        badge_layout.addWidget(self.course_sub)
         badge_layout.addWidget(self.course_mode_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addWidget(self.course_badge, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -252,7 +278,7 @@ class MainWindow(QMainWindow):
         return header
 
     def _build_audio_card(self) -> PanelCard:
-        card = PanelCard("声音来源", "WASAPI 回环")
+        card = PanelCard("声音来源")
         b = card.root
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -266,11 +292,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.device_combo, 1)
         row.addWidget(self.refresh_devices_button)
         b.addLayout(row)
-
-        hint = QLabel("直接抓取电脑正在播放的声音：耳机、扬声器和外接屏都适用。")
-        hint.setObjectName("hintLabel")
-        hint.setWordWrap(True)
-        b.addWidget(hint)
 
         value_row = QHBoxLayout()
         label = QLabel("人声灵敏度")
@@ -290,18 +311,13 @@ class MainWindow(QMainWindow):
         self.sensitivity_slider.setToolTip("数值越高，越轻的人声也会被识别")
         b.addWidget(self.sensitivity_slider)
 
-        hint2 = QLabel("数值越高，越轻的人声也会被捕捉；环境嘈杂时建议调低。")
-        hint2.setObjectName("hintLabel")
-        hint2.setWordWrap(True)
-        b.addWidget(hint2)
-
         speed_row = QHBoxLayout()
         speed_row.setSpacing(8)
         speed_title = QLabel("播放倍速")
         speed_title.setObjectName("fieldLabel")
         self.speed_combo = ChevronComboBox()
         self.speed_combo.setMinimumWidth(150)
-        self.speed_combo.addItem("自动检测（推荐）", AUTO_SPEED)
+        self.speed_combo.addItem("自动检测", AUTO_SPEED)
         for percent in SPEED_OPTIONS:
             text = "1× 原速" if percent == 100 else speed_label(percent)
             self.speed_combo.addItem(text, percent)
@@ -316,16 +332,10 @@ class MainWindow(QMainWindow):
         speed_row.addWidget(self.speed_combo)
         b.addLayout(speed_row)
 
-        speed_hint = QLabel(
-            "默认自动检测播放倍速：WSOLA 先把声音还原到接近常速，再交给 AI。也可以手动指定，方便按自己的听感校准。"
-        )
-        speed_hint.setObjectName("hintLabel")
-        speed_hint.setWordWrap(True)
-        b.addWidget(speed_hint)
         return card
 
     def _build_engine_card(self) -> PanelCard:
-        card = PanelCard("AI 引擎", "本地 WHISPER")
+        card = PanelCard("AI 引擎")
         b = card.root
 
         self.model_combo = ChevronComboBox()
@@ -339,8 +349,7 @@ class MainWindow(QMainWindow):
 
         self.model_blurb = QLabel(MODEL_SPECS[self.settings.model_key].blurb)
         self.model_blurb.setObjectName("modelBlurb")
-        self.model_blurb.setWordWrap(True)
-        b.addWidget(self.model_blurb)
+        self.model_blurb.hide()
 
         lang_row = QHBoxLayout()
         lang_row.setSpacing(8)
@@ -359,7 +368,7 @@ class MainWindow(QMainWindow):
 
         self.hotword_edit = QLineEdit()
         self.hotword_edit.setObjectName("hotwordEdit")
-        self.hotword_edit.setPlaceholderText("DeepSeek, LiveSub, 项目代号…")
+        self.hotword_edit.setPlaceholderText("人名、术语，用逗号分隔")
         self.hotword_edit.setMaxLength(200)
         self.hotword_edit.setClearButtonEnabled(True)
         self.hotword_edit.setText("，".join(self.settings.hotwords))
@@ -368,36 +377,23 @@ class MainWindow(QMainWindow):
             "识别时作为 Whisper 热词偏置，提高专有名词拼写；下一句生效。"
         )
         b.addWidget(self.hotword_edit)
-        hot_hint = QLabel(
-            "专有名词 · 热词：逗号分隔，最多 24 个。边看边加，下一句生效。"
-        )
-        hot_hint.setObjectName("hintLabel")
-        hot_hint.setWordWrap(True)
-        b.addWidget(hot_hint)
-
         self.course_context_box = QWidget()
         course_layout = QVBoxLayout(self.course_context_box)
-        course_layout.setContentsMargins(0, 2, 0, 2)
-        course_layout.setSpacing(4)
+        course_layout.setContentsMargins(0, 0, 0, 0)
+        course_layout.setSpacing(3)
         self.course_topic_label = QLabel("课程主题（可选）")
         self.course_topic_label.setObjectName("fieldLabel")
         self.course_topic_edit = QLineEdit()
         self.course_topic_edit.setObjectName("courseEdit")
-        self.course_topic_edit.setPlaceholderText("例如：高等数学 · 傅里叶变换")
+        self.course_topic_edit.setPlaceholderText("例如：高等数学")
         self.course_topic_edit.setMaxLength(60)
         self.course_topic_edit.setClearButtonEnabled(True)
         self.course_topic_edit.setText(self.settings.course_topic)
         self.course_topic_edit.setToolTip(
             "填写课程名或当前章节（最多 60 字）。它会加入转写提示，帮助 AI 保留课堂术语和上下文。"
         )
-        self.course_topic_hint = QLabel(
-            "网课模式专属：提示 AI 按课堂讲解保留术语、公式读法与例子；下一句生效。"
-        )
-        self.course_topic_hint.setObjectName("hintLabel")
-        self.course_topic_hint.setWordWrap(True)
         course_layout.addWidget(self.course_topic_label)
         course_layout.addWidget(self.course_topic_edit)
-        course_layout.addWidget(self.course_topic_hint)
         self.course_context_box.setVisible(False)
         b.addWidget(self.course_context_box)
 
@@ -407,10 +403,8 @@ class MainWindow(QMainWindow):
         gpu_col.setSpacing(1)
         gpu_title = QLabel("GPU 加速")
         gpu_title.setObjectName("fieldLabel")
-        gpu_hint = QLabel("显卡不可用时自动回退 CPU")
-        gpu_hint.setObjectName("hintLabel")
         gpu_col.addWidget(gpu_title)
-        gpu_col.addWidget(gpu_hint)
+        gpu_title.setToolTip("显卡不可用时自动回退 CPU")
         self.gpu_toggle = ToggleSwitch()
         self.gpu_toggle.set_checked_silent(self.settings.prefer_gpu)
         self.gpu_toggle.setToolTip("使用 NVIDIA 显卡加速识别；关闭后只用 CPU")
@@ -445,75 +439,46 @@ class MainWindow(QMainWindow):
         self.model_action_button.setMinimumHeight(36)
         b.addWidget(self.model_action_button)
 
-        tail = QLabel("模型保存在本机，下载一次即可离线使用。")
-        tail.setObjectName("hintLabel")
-        tail.setWordWrap(True)
-        b.addWidget(tail)
+        self.model_action_button.setToolTip("模型保存在本机，下载一次即可离线使用。")
         return card
 
-    def _slider_row(
-        self, layout: QVBoxLayout, title: str, minimum: int, maximum: int, value: int, suffix: str
-    ) -> tuple[QSlider, QLabel]:
-        row = QHBoxLayout()
-        label = QLabel(title)
-        label.setObjectName("fieldLabel")
-        value_label = QLabel(f"{value}{suffix}")
-        value_label.setObjectName("valueLabel")
-        row.addWidget(label)
-        row.addStretch(1)
-        row.addWidget(value_label)
-        layout.addLayout(row)
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(minimum, maximum)
-        slider.setSingleStep(1)
-        slider.setPageStep(max(1, (maximum - minimum) // 10))
-        slider.setValue(value)
-        layout.addWidget(slider)
-        return slider, value_label
-
     def _build_overlay_card(self) -> PanelCard:
-        card = PanelCard("字幕悬浮窗", "始终置顶")
+        card = PanelCard("字幕悬浮窗")
         b = card.root
 
-        show_row = QHBoxLayout()
-        show_col = QVBoxLayout()
-        show_col.setSpacing(1)
+        toggles_row = QHBoxLayout()
+        toggles_row.setSpacing(10)
         show_title = QLabel("显示字幕悬浮窗")
         show_title.setObjectName("fieldLabel")
-        show_hint = QLabel("透明置顶、鼠标穿透，不挡播放器操作")
-        show_hint.setObjectName("hintLabel")
-        show_col.addWidget(show_title)
-        show_col.addWidget(show_hint)
+        show_title.setToolTip("置顶显示、鼠标穿透，不遮挡播放器操作")
         self.show_overlay_toggle = ToggleSwitch()
         self.show_overlay_toggle.set_checked_silent(self.settings.show_overlay)
-        show_row.addLayout(show_col)
-        show_row.addStretch(1)
-        show_row.addWidget(self.show_overlay_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
-        b.addLayout(show_row)
+        toggles_row.addWidget(show_title)
+        toggles_row.addStretch(1)
+        toggles_row.addWidget(self.show_overlay_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        context_row = QHBoxLayout()
-        context_col = QVBoxLayout()
-        context_col.setSpacing(1)
-        context_title = QLabel("显示上一句字幕")
+        context_title = QLabel("上一句字幕")
         context_title.setObjectName("fieldLabel")
-        context_hint = QLabel("多一句上下文，长对话读起来更连贯")
-        context_hint.setObjectName("hintLabel")
-        context_col.addWidget(context_title)
-        context_col.addWidget(context_hint)
+        context_title.setToolTip("在悬浮窗里多显示上一句，长对话读起来更连贯")
         self.overlay_context_toggle = ToggleSwitch()
         self.overlay_context_toggle.set_checked_silent(self.settings.overlay_context)
-        context_row.addLayout(context_col)
-        context_row.addStretch(1)
-        context_row.addWidget(
+        context_col = QHBoxLayout()
+        context_col.setSpacing(6)
+        context_col.addWidget(context_title)
+        context_col.addWidget(
             self.overlay_context_toggle, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        b.addLayout(context_row)
+        toggles_row.addLayout(context_col)
+        b.addLayout(toggles_row)
 
+        screen_row = QHBoxLayout()
+        screen_row.setSpacing(8)
         screen_label = QLabel("字幕显示屏幕")
         screen_label.setObjectName("fieldLabel")
-        b.addWidget(screen_label)
         self.screen_combo = ChevronComboBox()
-        b.addWidget(self.screen_combo)
+        screen_row.addWidget(screen_label)
+        screen_row.addWidget(self.screen_combo, 1)
+        b.addLayout(screen_row)
 
         self.position_button = QPushButton("调整字幕位置")
         self.position_button.setObjectName("secondaryButton")
@@ -522,21 +487,59 @@ class MainWindow(QMainWindow):
         self.position_button.setToolTip("拖动字幕条到视频字幕的位置，松开鼠标即保存")
         b.addWidget(self.position_button)
 
-        self.font_slider, self.font_value = self._slider_row(
-            b, "字幕字号", 20, 84, self.settings.font_size, " px"
+        sliders_row = QHBoxLayout()
+        sliders_row.setSpacing(10)
+        self.font_slider, self.font_value = self._compact_slider(
+            sliders_row, "字号", 20, 84, self.settings.font_size, " px",
+            "字幕字号",
         )
-        self.opacity_slider, self.opacity_value = self._slider_row(
-            b, "背景浓度", 25, 95, self.settings.opacity, "%"
+        self.opacity_slider, self.opacity_value = self._compact_slider(
+            sliders_row, "浓度", 25, 95, self.settings.opacity, "%",
+            "悬浮字幕背景的浓度，数值越高越不透明",
         )
-        self.width_slider, self.width_value = self._slider_row(
-            b, "字幕最大宽度", 35, 98, self.settings.width_percent, "%"
+        self.width_slider, self.width_value = self._compact_slider(
+            sliders_row, "宽度", 35, 98, self.settings.width_percent, "%",
+            "悬浮字幕条的最大宽度",
         )
-
-        tail = QLabel("设置会立即生效；没有新字幕时，悬浮窗会在约 7 秒后自动隐藏。")
-        tail.setObjectName("hintLabel")
-        tail.setWordWrap(True)
-        b.addWidget(tail)
+        b.addLayout(sliders_row)
+        self.position_button.setToolTip(
+            "把字幕条拖到视频字幕的位置，松开即保存；没有新字幕时约 7 秒后自动隐藏"
+        )
         return card
+
+    def _compact_slider(
+        self,
+        row: QHBoxLayout,
+        title: str,
+        minimum: int,
+        maximum: int,
+        value: int,
+        suffix: str,
+        tooltip: str,
+    ) -> tuple[QSlider, QLabel]:
+        column = QVBoxLayout()
+        column.setSpacing(1)
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        label = QLabel(title)
+        label.setObjectName("fieldLabel")
+        label.setToolTip(tooltip)
+        value_label = QLabel(f"{value}{suffix}")
+        value_label.setObjectName("valueLabel")
+        value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(label)
+        head.addStretch(1)
+        head.addWidget(value_label)
+        column.addLayout(head)
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(minimum, maximum)
+        slider.setSingleStep(1)
+        slider.setPageStep(max(1, (maximum - minimum) // 10))
+        slider.setValue(value)
+        slider.setToolTip(tooltip)
+        column.addWidget(slider)
+        row.addLayout(column, 1)
+        return slider, value_label
 
     def _build_footer(self) -> QFrame:
         footer = QFrame()
@@ -548,11 +551,7 @@ class MainWindow(QMainWindow):
         self.status_text.setObjectName("statusBarText")
         self.status_text.setTextFormat(Qt.TextFormat.PlainText)
         self.status_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.footer_hotkey = QLabel("Ctrl+Alt+S 开始 / 停止  ·  Ctrl+Alt+P 移动字幕")
-        self.footer_hotkey.setObjectName("shortcutHint")
-        self.footer_hotkey.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.status_text, 1)
-        row.addWidget(self.footer_hotkey, 0)
         return footer
 
     # ------------------------------------------------------------------ wiring
@@ -588,6 +587,7 @@ class MainWindow(QMainWindow):
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         self.hotword_edit.editingFinished.connect(self._on_hotwords_changed)
         self.course_mode_toggle.toggled.connect(self._on_course_mode_toggled)
+        self.skin_combo.currentIndexChanged.connect(self._on_skin_changed)
         self.course_topic_edit.editingFinished.connect(self._on_course_topic_changed)
         self.gpu_toggle.toggled.connect(self._on_gpu_toggled)
         self.model_action_button.clicked.connect(self._on_model_action_clicked)
@@ -651,6 +651,7 @@ class MainWindow(QMainWindow):
         self.gpu_toggle.setEnabled(can_edit_model)
         self.course_mode_toggle.setEnabled(not busy)
         self.course_topic_edit.setEnabled((not busy) and self.settings.course_mode)
+        self.skin_combo.setEnabled(True)
 
         self._sync_start_button()
         self._sync_model_action_button()
@@ -683,18 +684,19 @@ class MainWindow(QMainWindow):
         key = self.settings.model_key
         disk_ready = model_ready_safe(key)
         if phase == "download":
+            button.setVisible(True)
             button.setText("取消下载")
             button.setEnabled(True)
         elif phase == "loading":
-            button.setText("加载中…")
-            button.setEnabled(False)
+            button.setVisible(False)
         elif phase == "ready":
-            button.setText("模型已就绪")
-            button.setEnabled(False)
+            button.setVisible(False)
         elif phase == "error":
+            button.setVisible(True)
             button.setText("重试加载" if disk_ready else "重试下载")
             button.setEnabled(True)
         else:
+            button.setVisible(True)
             button.setText("加载模型" if disk_ready else "下载并加载模型")
             button.setEnabled(True)
 
@@ -844,17 +846,13 @@ class MainWindow(QMainWindow):
             AUTO_SPEED if self.settings.speed_auto else self.settings.speed_percent
         )
         if self.settings.speed_auto:
-            self._set_status(
-                "播放倍速已设为自动检测：开始时按语速判断并还原，播完自动生效",
-                "info",
-            )
+            self._set_status("播放倍速：自动检测", "info")
         elif self.settings.speed_percent > 100:
             self._set_status(
-                f"播放倍速已设为 {speed_label(self.settings.speed_percent)}，开始配字幕后启用 WSOLA 语速还原",
-                "info",
+                f"播放倍速：{speed_label(self.settings.speed_percent)} · 倍速适配", "info"
             )
         else:
-            self._set_status("播放倍速已设为原速，倍速适配关闭", "info")
+            self._set_status("播放倍速：原速", "info")
 
     # ------------------------------------------------------------------- models
     def _initial_model_check(self) -> None:
@@ -959,6 +957,27 @@ class MainWindow(QMainWindow):
             self._set_status("专有名词热词表已清空", "info")
 
     # --------------------------------------------------------------- course mode
+    def _apply_skin(self, key: str) -> None:
+        skin = _theme.set_skin(key)
+        refresh_widget_skin()
+        app = QApplication.instance()
+        if app is not None:
+            _theme.apply_app_style(app, skin)
+        self.overlay.apply_skin()
+        self.stage.apply_skin()
+        self.history.apply_skin()
+        self.status_pill.apply_skin()
+        self.update()
+
+    def _on_skin_changed(self, index: int) -> None:
+        key = self.skin_combo.itemData(index)
+        if not key or key == self.settings.skin:
+            return
+        self.settings.skin = str(key)
+        self._save()
+        self._apply_skin(self.settings.skin)
+        self._set_status(f"已切换为「{_theme.SKIN_LABELS.get(self.settings.skin, self.settings.skin)}」", "info")
+
     def _sync_course_notes_context(self) -> None:
         self.history.set_notes_context(
             "LiveSub 网课笔记", self.settings.course_topic, self.settings.hotwords
@@ -970,12 +989,6 @@ class MainWindow(QMainWindow):
         self.course_title.setProperty("active", active)
         repolish(self.course_badge)
         repolish(self.course_title)
-        self.course_sub.setText("倍速精听 · 已开启" if active else "倍速精听")
-        self.tagline.setText(
-            "网课精听：倍速不漏重点，课后一键整理笔记"
-            if active
-            else "让电脑里正在播放的一切，都长出字幕"
-        )
 
     def _apply_course_ui(self) -> None:
         active = bool(self.settings.course_mode)
@@ -1028,18 +1041,9 @@ class MainWindow(QMainWindow):
         self._apply_course_ui()
         self._sync_controls()
         if checked:
-            topic_note = (
-                f"；课程主题「{self.settings.course_topic}」"
-                if self.settings.course_topic
-                else ""
-            )
-            self._set_status(
-                "网课模式已开启：自动检测倍速 + 显示上一句 + 课堂提示词"
-                f"{topic_note}；结束后可导出课堂笔记",
-                "ok",
-            )
+            self._set_status("网课模式已开启", "ok")
         else:
-            self._set_status("网课模式已关闭，字幕与导出保持普通模式", "info")
+            self._set_status("网课模式已关闭", "info")
 
     def _on_course_topic_changed(self) -> None:
         topic = " ".join(self.course_topic_edit.text().split())[:60]
@@ -1337,16 +1341,8 @@ class MainWindow(QMainWindow):
             return
         self._detected_speed_percent = int(percent)
         self.audio_panel.set_speed(int(percent))
-        if self.settings.course_mode:
-            self.stage.hint.setText(
-                f"自动检测到约 {speed_label(percent)} 倍速，已还原语速；继续听讲，术语与重点会自动记录。"
-            )
-        else:
-            self.stage.hint.setText(
-                f"自动检测到约 {speed_label(percent)} 倍速，已还原语速再识别。"
-            )
         self._set_status(
-            f"自动检测到 {speed_label(percent)} 倍速 · 已启用 WSOLA 语速还原（语速 {syllable_hz:.1f} 音节/秒）",
+            f"自动检测到 {speed_label(percent)} 倍速 · 已还原语速",
             "ok",
         )
 
@@ -1401,11 +1397,11 @@ class MainWindow(QMainWindow):
         if count:
             if self.settings.course_mode:
                 self._set_status(
-                    f"网课结束 · 共记录 {count} 条，可在左下角导出课堂笔记或 SRT",
+                    f"网课结束 · 共记录 {count} 条字幕",
                     "ok",
                 )
             else:
-                self._set_status(f"已停止 · 共记录 {count} 条字幕，可在左下角导出 SRT", "ok")
+                self._set_status(f"已停止 · 共记录 {count} 条字幕", "ok")
         else:
             self._set_status("已停止 · 这次没有识别到语音", "idle")
 
@@ -1523,15 +1519,6 @@ class MainWindow(QMainWindow):
             )
         )
         self._hotkeys_registered = self._hotkey_start_ok or self._hotkey_position_ok
-        parts: list[str] = []
-        if self._hotkey_start_ok:
-            parts.append("Ctrl+Alt+S 开始 / 停止")
-        if self._hotkey_position_ok:
-            parts.append("Ctrl+Alt+P 移动字幕")
-        if parts:
-            self.footer_hotkey.setText("  ·  ".join(parts))
-        else:
-            self.footer_hotkey.setText("快捷键已被其他程序占用")
 
     def _unregister_hotkeys(self) -> None:
         if not IS_WINDOWS or not self._hotkeys_registered:

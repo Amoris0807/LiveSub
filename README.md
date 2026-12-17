@@ -1,8 +1,10 @@
 # LiveSub — 给正在播放的视频配 AI 字幕
 
-**Windows 桌面版 1.3.0 · Android 手机版 1.0.0 · 本地语音识别**
+**Windows 桌面版 1.4.0 · Android 手机版 1.0.0 · 本地语音识别**
 
-> 仓库状态：Windows 桌面版 1.3.0（网课特化模式、自动倍速检测、KTV 两行字幕、专有名词热词与方言预设）与 Android 手机版 1.0.0 均已可用。手机版源码、构建方式与倍速适配说明见 [`mobile/README.md`](mobile/README.md)。
+> 仓库状态：Windows 桌面版 1.4.0（新增皮肤自定义：手账纸 / 简洁模式 / 夜读）与 Android 手机版 1.0.0 均已可用。手机版源码、构建方式与倍速适配说明见 [`mobile/README.md`](mobile/README.md)。
+
+> 界面美化与皮肤：手绘动画 / 手账纸 · 简洁模式 · 夜读 **by：查力文**
 
 LiveSub 不要求导入视频文件。它直接抓取 Windows 正在播放的系统声音，在本地用 Whisper 识别成文字，再把字幕投到最上层的透明悬浮窗里。浏览器、本地播放器、网盘客户端、直播和会议软件，只要声音从扬声器或耳机出来，就可以配字幕。
 
@@ -13,6 +15,22 @@ LiveSub 不要求导入视频文件。它直接抓取 Windows 正在播放的系
 悬浮字幕条出现在播放器画面下方，背景透明、不拦截鼠标操作；短句显示“上一句 + 当前句”，长句自动拆成两行：
 
 ![悬浮字幕预览](docs/overlay_preview.png)
+
+## 桌面版 1.4.0：皮肤自定义与简洁模式
+
+窗口顶部新增“皮肤”下拉框，三套皮肤一键切换、立即生效并自动保存：
+
+- **手账纸**（默认）：浅米色方格纸、墨线描边、硬阴影、蝴蝶结胶带与手绘气泡，保留动漫手账气质。
+- **简洁模式**：浅灰白背景 + 白色卡片 + 蓝色控件，去掉方格、硬阴影、气泡尾巴和装饰贴纸，只用细边框与留白，适合长时间看字幕或学习。
+- **夜读**：深蓝灰底 + 深色卡片 + 琥珀色强调色，晚上听课时屏幕不刺眼。
+
+皮肤会同时作用于主窗口和置顶悬浮字幕条（背景、文字、描边、圆角），并记录在 `data\config.json` 的 `skin` 字段中；`paper` / `simple` / `night` 分别对应三套皮肤。切换皮肤不会打断正在播放的字幕。标题旁的签名 **by：查力文** 在三套皮肤里都会保留。
+
+右侧“字幕悬浮窗”卡片已做紧凑排布：两个开关并排、字号/浓度/宽度三列滑杆并排，“调整字幕位置”按钮完整显示，不再因为窗口较矮或系统缩放而被裁切。
+
+| 手账纸 | 简洁模式 | 夜读 |
+| --- | --- | --- |
+| ![手账纸](docs/screenshot.png) | ![简洁模式](docs/screenshot_simple.png) | ![夜读](docs/screenshot_night.png) |
 
 ## 桌面版 1.3.0：网课特化模式、自动倍速、KTV 两行字幕与专有名词
 
@@ -47,7 +65,7 @@ LiveSub 不要求导入视频文件。它直接抓取 Windows 正在播放的系
 
 - VAD 的默认静音阈值从 448 ms 收紧到 **288 ms**，最长单句从 14 秒缩短到 **7 秒**，局部刷新间隔改为 0.6 秒；语速再快，也会在句间停顿处及时收句。
 - 悬浮窗总高度最多 **两行**：
-  - 当前句较短时：上面一行淡色小字显示**上一句**，下面一行大字显示当前句（可用“显示上一句字幕”关闭）；
+- 当前句较短时：上面一行淡色小字显示**上一句**，下面一行大字显示当前句（可用“上一句字幕”开关关闭）；
   - 当前句较长时：自动隐藏上一句，把当前句按标点/空格**均衡拆成两行**，避免出现省略号、行首标点或断在英文单词中间；
   - 极长句最多两行，第二行超出部分才省略；定位模式、停止会话时清空标题与上一句。
 - 这解决了“字幕总是太长、切成一大坨”的问题：先前版本 2× 测试曾把 5 句并成一条 13 秒字幕；现在会拆成 6–8 条短字幕，并保留上下文。
@@ -64,7 +82,7 @@ LiveSub 不要求导入视频文件。它直接抓取 Windows 正在播放的系
 做手机版与电脑版前都先在 GitHub 做了开源检索和功能对比（脚本检索了 60 多个相关仓库），并查了 faster-whisper 的热词机制。结论与落地情况：
 
 - [alphacep/vosk-android-demo](https://github.com/alphacep/vosk-android-demo)（1065★）与 [alphacep/vosk-android-service](https://github.com/alphacep/vosk-android-service)：验证 Vosk 离线流式 Android 方案的成熟度，手机版采用 Vosk 中文小模型并自行实现采集、悬浮窗、权限与倍速链路。
-- [SakiRinn/LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator)（4252★，Apache-2.0）：Windows 实时字幕的悬浮窗多句显示、字号/透明度/历史导出等体验值得参考。电脑版借此采用“上下文连读”思路，独立实现“显示上一句字幕”，没有复制其代码。
+- [SakiRinn/LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator)（4252★，Apache-2.0）：Windows 实时字幕的悬浮窗多句显示、字号/透明度/历史导出等体验值得参考。电脑版借此采用“上下文连读”思路，独立实现“上一句字幕”，没有复制其代码。
 - [niyongsheng/AudioScript](https://github.com/niyongsheng/AudioScript)（527★，MIT）：系统/应用/麦克风捕获、流式离线识别、悬浮窗行数可调、托盘常驻与单实例。对比后本轮优先落地自动倍速、两行字幕与热词，托盘常驻列为后续候选。
 - [emidium-science/realtime-captions-system-audio](https://github.com/emidium-science/realtime-captions-system-audio)（47★，MIT）：WASAPI loopback + Whisper、partial/final 两阶段、回环诊断。其思路与 LiveSub 的 Silero VAD + 两阶段识别一致，后续可增加“回环自检”页。
 - [abb128/LiveCaptions](https://github.com/abb128/LiveCaptions)（1817★，GPL-3.0，Linux）：本地桌面字幕、可调字体与 Token 置信度渐隐；仅参考交互思路，未复制 GPL 代码。
@@ -82,10 +100,10 @@ LiveSub 手机版把离线字幕带到 Android 8.0+：用系统回放捕获（An
 
 ## 获取与运行
 
-- **直接使用**：在 [Releases](https://github.com/Amoris0807/LiveSub/releases/tag/v1.3.0) 下载 `LiveSub-1.3.0-win64.zip`，解压后双击 `LiveSub.exe`（内置 `small` 模型，免安装 Python）。
+- **直接使用**：在 [Releases](https://github.com/Amoris0807/LiveSub/releases/tag/v1.4.0) 下载 `LiveSub-1.4.0-win64.zip`，解压后双击 `LiveSub.exe`（内置 `small` 模型，免安装 Python）。
 - **本机源码版**：双击桌面的 `LiveSub AI 字幕.lnk` 或项目目录的 `LiveSub.lnk`，无需手动开命令行；需要看输出时用 `LiveSub-debug.bat`。源码环境已安装好依赖与模型。
 - **从源码运行**：安装 Python 3.10+ 后运行 `setup.bat` 创建 `.venv` 并安装依赖；首次运行会自动下载 `small` 模型（约 465 MB）。之后双击 `LiveSub.bat` 无控制台启动；运行日志在 `logs\livesub.log`。
-- 分享给没有 Python 的朋友：发 `LiveSub-1.3.0-win64.zip` 即可，具体见下文“分享给朋友（独立包）”。
+- 分享给没有 Python 的朋友：发 `LiveSub-1.4.0-win64.zip` 即可，具体见下文“分享给朋友（独立包）”。
 
 ### 三步开始配字幕
 
@@ -101,7 +119,7 @@ LiveSub 手机版把离线字幕带到 Android 8.0+：用系统回放捕获（An
 - **本地 AI 识别**：faster-whisper + Silero VAD。自动跳过音乐、静音和空白片段，只把有人声的片段送去识别。
 - **网课特化模式**：头部一键开启；自动整理倍速/上下文/语言设置，显示课程主题与热词输入，课堂提示词只加在最终识别，停止后可导出带时间戳的 Markdown 课堂笔记。
 - **自动/手动倍速适配 1.25×–3×**：自动根据音节节奏判断约 1.5×–3× 倍速（7–8 秒内生效），流式 WSOLA 将音频还原到接近常速并保持音调，恢复句间停顿与分句；1.25× 和特殊场景可手动选择。
-- **KTV 两行字幕**：最长单句 7 秒，语音停顿 288 ms 收句；短句显示上一句+当前句，长句自动均衡拆两行（最多两行），支持关闭“显示上一句字幕”。
+- **KTV 两行字幕**：最长单句 7 秒，语音停顿 288 ms 收句；短句显示上一句+当前句，长句自动均衡拆两行（最多两行），支持用“上一句字幕”开关关闭。
 - **专有名词热词**：最多 24 个词、200 字，持久化保存，最终识别窗口偏置，下一句生效；带提示词回声过滤，避免把热词表当成字幕显示。
 - **多语言与方言预设**：自动识别、中文（普通话）、中文（中英混合）、中文（方言口音增强）、粤语、英语、日语、韩语；中文结果自动转简体。
 - **NVIDIA GPU 加速**：优先 CUDA `float16`，初始化失败自动回退 CPU `int8` / `float32`，并在状态栏说明。
@@ -136,7 +154,7 @@ LiveSub 手机版把离线字幕带到 Android 8.0+：用系统回放捕获（An
 | 背景浓度 25–95% | 字幕卡片背景的不透明度 |
 | 最大宽度 35–98% | 字幕条最多占当前屏幕宽度的比例，长句在此宽度内均衡折成两行 |
 | 字幕显示屏幕 | 多显示器时选择悬浮窗落在哪块屏幕 |
-| 显示上一句字幕 | 当前句较短时在正文上方多显示一行上一句最终字幕；当前句需要两行时自动让位 |
+| 上一句字幕 | 当前句较短时在正文上方多显示一行上一句最终字幕；当前句需要两行时自动让位 |
 | 调整字幕位置 | 进入可拖动模式；拖到目标位置松手即保存，再次点击或按 `Ctrl+Alt+P` 退出 |
 
 全局热键：
@@ -194,7 +212,7 @@ LiveSub 每 1.8 秒会重新置顶一次。个别游戏或独占全屏播放器�
 
 **换了一台电脑怎么安装**
 
-最省事的方式是直接把打包好的独立分享文件夹 `dist\LiveSub`（或 `LiveSub-1.3.0-win64.zip`）发给对方，对方解压后双击 `LiveSub.exe` 即可，无需安装 Python。独立包说明见下一节。
+最省事的方式是直接把打包好的独立分享文件夹 `dist\LiveSub`（或 `LiveSub-1.4.0-win64.zip`）发给对方，对方解压后双击 `LiveSub.exe` 即可，无需安装 Python。独立包说明见下一节。
 
 如果希望用自己的 Python 环境运行源码版：
 
@@ -204,13 +222,13 @@ LiveSub 每 1.8 秒会重新置顶一次。个别游戏或独占全屏播放器�
 
 ## 分享给朋友（独立包）
 
-`dist\LiveSub\` 是 PyInstaller 打出的免安装分享目录，`LiveSub-1.3.0-win64.zip` 是对应的压缩包。整个目录可以拷到没有安装 Python 的 Windows 10/11 x64 电脑上直接运行：
+`dist\LiveSub\` 是 PyInstaller 打出的免安装分享目录，`LiveSub-1.4.0-win64.zip` 是对应的压缩包。整个目录可以拷到没有安装 Python 的 Windows 10/11 x64 电脑上直接运行：
 
 - `LiveSub.exe` + `_internal\`：程序与运行库；
 - `models\faster-whisper-small\`：内置的 `small` 语音模型，首次打开即可离线识别；
 - `使用说明.txt`：给收件人的简明操作说明。
 
-当前成品：`dist\LiveSub\`（约 794 MB）与 `dist\LiveSub-1.3.0-win64.zip`（约 555.8 MB，582,773,411 字节，SHA-256 `C35B7498745792F0CC8F83600A9CA4027D632D63FF95DD6DED8E57ED5DBFDF67`，见文末“版本与校验”）。打包版已验证可直接启动，并在无配置首次启动时自动以 CPU `int8` 加载内置 `small` 模型；1.3.0 的网课模式、自动倍速、两行字幕与热词会随独立包一起提供。
+当前成品：`dist\LiveSub\`（约 795 MB）与 `dist\LiveSub-1.4.0-win64.zip`（约 556.3 MB，583,275,031 字节，SHA-256 `CC9ED9DB9132D9EA34DBB474E5D76453A52A65AFC5459468B965BE4017833AB7`，见文末“版本与校验”）。打包版已验证可直接启动，并在无配置首次启动时自动以 CPU `int8` 加载内置 `small` 模型；1.4.0 的三套皮肤、网课模式、自动倍速、两行字幕与热词会随独立包一起提供。
 
 注意：
 
@@ -239,7 +257,7 @@ python -m PyInstaller --noconfirm --clean --name LiveSub --windowed --icon asset
 python tools\make_share_zip.py
 ```
 
-它会根据 `config.APP_VERSION` 生成带 UTF-8 文件名标志的 `dist\LiveSub-1.3.0-win64.zip`。不要用 Windows 自带的 `tar.exe` 压缩这个目录，它会把中文文件名按本地代码页写入，解压后 `使用说明.txt` 会变成乱码文件名。
+它会根据 `config.APP_VERSION` 生成带 UTF-8 文件名标志的 `dist\LiveSub-1.4.0-win64.zip`。不要用 Windows 自带的 `tar.exe` 压缩这个目录，它会把中文文件名按本地代码页写入，解压后 `使用说明.txt` 会变成乱码文件名。
 
 ## 项目结构
 
@@ -267,14 +285,14 @@ LiveSub\
 ├─ models\               本地模型（faster-whisper-small 已就绪）
 ├─ assets\               应用图标
 ├─ docs\                 运行截图、SRT/课堂笔记示例与开源调研笔记
-├─ tests\                44 项自动化测试
+├─ tests\                49 项自动化测试
 ├─ test_audio\           自带中文测试语音
 └─ tools\                截图、图标与端到端验证脚本
 ```
 
 ## 验证与开发
 
-在本目录运行全部自动化测试（44 项，覆盖 VAD 分段、Silero 一致性、配置与旧版迁移、自动倍速检测与热词解析、倍速 WSOLA 长度/音高/分块一致性、上一句与 KTV 两行字幕、网课模式预设/课堂提示词/课堂笔记导出、转写文本清理、WASAPI 回环静音不挂起、悬浮窗穿透/拖动、SRT 导出）：
+在本目录运行全部自动化测试（49 项，覆盖 VAD 分段、Silero 一致性、配置与旧版迁移、自动倍速检测与热词解析、倍速 WSOLA 长度/音高/分块一致性、上一句与 KTV 两行字幕、网课模式预设/课堂提示词/课堂笔记导出、皮肤配置/主题注册/运行时切换与保存/按钮完整显示、转写文本清理、WASAPI 回环静音不挂起、悬浮窗穿透/拖动、SRT 导出）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -301,6 +319,7 @@ LiveSub\
 
 ## 版本与校验
 
+- 桌面版 1.4.0：新增三套皮肤（手账纸 / 简洁模式 / 夜读）与顶部皮肤选择器，主窗口与悬浮字幕即时换肤、自动保存；界面精简为统一微软雅黑 UI 字体；移除胶带、波点、星芒、气泡尾巴等装饰；签名 by：查力文；右侧卡片紧凑化，“调整字幕位置”按钮完整显示；单元测试 49 项通过（含皮肤配置、主题注册、运行时切换与保存、按钮可见性回归测试）。
 - 桌面版 1.3.0：网课特化模式（课堂提示词+课程主题+热词联动、自动倍速/上一句默认、Markdown 课堂笔记导出、换速后时间轴连续）、自动/手动倍速适配、自动倍速检测、KTV 两行字幕与更短 VAD 阈值、专有名词热词与方言预设；单元测试 44 项通过，网课模式真实 2× 主窗口端到端通过（6–7 条字幕、笔记时间戳连续）。
-- 桌面版独立包：`dist\LiveSub-1.3.0-win64.zip`，582,773,411 字节（约 555.8 MB），SHA-256 `C35B7498745792F0CC8F83600A9CA4027D632D63FF95DD6DED8E57ED5DBFDF67`。
+- 桌面版独立包：`dist\LiveSub-1.4.0-win64.zip`，583,275,031 字节（约 556.3 MB），SHA-256 `CC9ED9DB9132D9EA34DBB474E5D76453A52A65AFC5459468B965BE4017833AB7`。
 - 手机版 1.0.0：`mobile\LiveSub-Android-1.0.0.apk`（SHA-256 `AB87921EFAC23799575FF452CDD6004BA26B7DD6C8A6AAFF844ED233E8DE517B`），详见 [`mobile/README.md`](mobile/README.md)。

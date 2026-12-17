@@ -12,7 +12,8 @@ from .catalog import LANGUAGE_LABELS, MODEL_SPECS
 
 APP_NAME = "LiveSub"
 APP_TITLE = "LiveSub · AI 视频字幕"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
+VALID_SKINS: tuple[str, ...] = ("paper", "simple", "night")
 
 # Playback speeds offered by the UI.  Values are percentages so they survive
 # JSON round-trips without floating point surprises.  AUTO_SPEED (0) asks the
@@ -60,6 +61,9 @@ class Settings:
     show_overlay: bool = True
     overlay_context: bool = True
 
+    # Appearance
+    skin: str = "paper"
+
     def sanitized(self) -> "Settings":
         data = asdict(self)
         data["device_id"] = str(data.get("device_id") or "")
@@ -89,6 +93,8 @@ class Settings:
         data["overlay_screen"] = str(data.get("overlay_screen") or "")
         data["show_overlay"] = bool(data.get("show_overlay", True))
         data["overlay_context"] = bool(data.get("overlay_context", True))
+        if data.get("skin") not in VALID_SKINS:
+            data["skin"] = "paper"
         return Settings(**data)
 
 
